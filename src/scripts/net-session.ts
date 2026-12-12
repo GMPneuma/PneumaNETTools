@@ -1,0 +1,802 @@
+import {brainMultiplier,gear} from "./deck-gear.js";
+import {offerDamage, type PendingDamage} from "./net-damage.js";
+import { nodeTurn, runnersFor, sessionUpdate } from "./run-party.js";
+import {controlGrant,saveControls,type NodeControl} from "./control-ownership.js";
+import { activeDefender, activeProgram, brainDamageReduction, runnerHpPath, changeProgram, installedPrograms, nativeNetRoll, nativeProgramClass, nativeRezDamage } from "./native-net.js";
+import { finishExchange, netActionContent, openExchange, type NetExchange } from "./net-exchange.js";
+import { passwordInfo } from "./obstacle.js";
+import { linksFor, meatspaceCombat, physicalScene } from "./access.js";
+import { readArchitecture } from "./architecture-model.js";
+import { objectCatalog } from "./architecture-catalog.js";
+import { netDefinitions } from "./reference-settings.js";
+import { stockMechanics, type Mechanics, type Outcome, type targets } from "./reference-mechanics.js";
+import type { Command } from "./run-channel.js";
+import {discoverJournal,type PathfinderCard} from "./pathfinder.js";
+import {grantPageAccess,linkedPage} from "./journal-pages.js";
+import { netCheck, netRollOptions, withNetLuck, type NetDamageRoll, type NetRoll, type NetRollOptions } from "./net-roll.js";
+import { applyProgramEffect, iceCheckModifier, igniteRunner, pursuingIce, slidePastIce } from "./black-ice.js";
+import { breakNetStealth } from "./net-stealth.js";
+import type { NetRun } from "./run.js";
+import { netRestricted, planNetEffects } from "./net-effects.js";
+
+const scope = "flags.pneuma-nettools.";
+const revealedFloorsPath = scope+"run.revealedFloors";
+const enteredFloorsPath = scope+"run.enteredFloors";
+const get = (document:object, path:string) => foundry.utils.getProperty(document,path);
+type TargetKind = keyof typeof targets;
+type Room = {id:string; parentId:string|null; depth?:number; branch?:string; x:number; y:number; regionId?:string; bounds?:[number,number,number,number]};
+type RunMap = {entryId:string; rootFloorId?:string; rooms:Room[]; floorColor?:string|null};
+type Activity = NonNullable<Command["activity"]>;
+type ProgramState = {id:string; rez?:number};
+export interface SessionState {
+  unlocked:string[];
+  identified:string[];
+  files?:{id:string;title:string;journalPageUuid?:string}[];
+  nodeControls:NodeControl[];
+  programs:ProgramState[];
+  used:Record<string,number>;
+  turnUses:Record<string,{turn:string;count:number}>;
+  iceRez?:Record<string,number>;
+  status?:string;
+  cloak?:number;
+  scoutedFloors?:string[];
+  pendingScouts?:{key:string;originId:string;raw:string[]}[];
+  exchange?:NetExchange | null;
+}
+const freshState = ():SessionState => ({
+  unlocked:[],identified:[],nodeControls:[],programs:[],used:{},turnUses:{},
+});
+
+export function mapFor(scene:Scene) {
+  return get(scene,scope+"runMap") as RunMap | undefined;
+}
+
+export function roomAt(scene:Scene,x:number,y:number,elevation=0) {
+  return mapFor(scene)?.rooms.find(room=>{
+    if (room.regionId) return scene.regions.get(room.regionId)?.testPoint({x,y,elevation});
+    if (!room.bounds) return false;
+    const [left,top,right,bottom] = room.bounds;
+    return x>=left && x<right && y>=top && y<bottom;
+  });
+}
+
+export function roomBounds(scene:Scene,room:Room): Room["bounds"] {
+  const bounds = room.regionId ? scene.regions.get(room.regionId)?.bounds : undefined;
+  return bounds ? [bounds.left,bounds.top,bounds.right,bounds.bottom] : room.bounds;
+}
+
+export function tokenRoom(scene:Scene,token:TokenDocument,position?:TokenDocument.Dimensions3D) {
+  // Foundry animates prepared coordinates after the destination is already in the source.
+  const {x: left,y: top,elevation: baseElevation,width,height,shape} = token._source;
+  const {x,y,elevation} = token.getCenterPoint({x:left,y:top,elevation:baseElevation,width,height,shape:shape as TokenDocument.Dimensions3D["shape"],...position});
+  return roomAt(scene,x,y,elevation);
+}
+
+export const avatarRoom = (scene:Scene,run:NetRun) => {
+  const token=scene.tokens.get(run.avatarId);
+  return token && tokenRoom(scene,token);
+};
+
+export function adjacentRooms(scene:Scene, origin:Room) {
+  return mapFor(scene)?.rooms.filter(room=>room.id===origin.parentId || room.parentId===origin.id) ?? [];
+}
+
+export { activeProgram, installedPrograms, nativeProgramClass } from "./native-net.js";
+
+type FloorObject = {kind:string; floorId:string; objectId?:string; slot?:number};
+
+export function tileObject(tile:TileDocument) {
+  return get(tile,scope+"generated") as FloorObject | undefined;
+}
+
+export function tokenObject(token:TokenDocument) {
+  return get(token,scope+"generatedObject") as FloorObject | undefined;
+}
+
+function objectTokenFloor(scene:Scene,token:TokenDocument) {
+  if (!mapFor(scene)?.rooms.some(room=>room.regionId)) return tokenObject(token)?.floorId;
+  return tokenRoom(scene,token)?.id;
+}
+
+export function netFloorObjects(scene:Scene,include?:(marker:FloorObject,id:string)=>boolean) {
+  return [
+    ...Array.from(scene.tokens).flatMap(doc=>{
+      const marker=tokenObject(doc);
+      return marker && (!include || include(marker,doc.id!)) ? [{doc,marker,floorId:objectTokenFloor(scene,doc)}] : [];
+    }),
+    ...Array.from(scene.tiles).flatMap(doc=>{
+      const marker=tileObject(doc);
+      return marker && (!include || include(marker,doc.id!)) ? [{doc,marker,floorId:tileFloor(scene,doc)}] : [];
+    }),
+  ];
+}
+
+export function tileFloor(scene:Scene,tile:TileDocument) {
+  if (!mapFor(scene)?.rooms.some(room=>room.regionId)) return tileObject(tile)?.floorId;
+  return roomAt(scene,tile.x+tile.width/2,tile.y+tile.height/2,tile.elevation)?.id;
+}
+
+export function netPassage(wall: WallDocument) {
+  const data = get(wall,scope+"generated") as {kind:string; source:string; destination:string} | undefined;
+  return data?.kind === "passage" ? data : undefined;
+}
+
+export function hasNetPassages(scene: Scene) {
+  return Array.from(scene.walls ?? []).some(netPassage);
+}
+
+export function visitedNetFloors(token: TokenDocument): string[] {
+  const visited = get(token,scope+"visitedFloors");
+  return Array.isArray(visited) ? visited : [];
+}
+
+export function enteredNetFloors(scene: Scene, runs = runnersFor(scene)) {
+  const stored = get(scene,enteredFloorsPath);
+  const floors = new Set<string>(Array.isArray(stored) ? stored : []);
+  for (const run of runs) {
+    const avatar = scene.tokens.get(run.avatarId);
+    if (avatar) for (const floor of visitedNetFloors(avatar)) floors.add(floor);
+  }
+  return floors;
+}
+
+export function revealedNetFloors(scene: Scene, runs = runnersFor(scene)) {
+  const floors = enteredNetFloors(scene,runs);
+  const stored = get(scene,revealedFloorsPath);
+  if (Array.isArray(stored)) for (const floor of stored) floors.add(floor);
+  for (const run of runs) {
+    for (const floor of run.session?.scoutedFloors ?? []) floors.add(floor);
+  }
+  return floors;
+}
+
+export function netRevealUpdate(scene: Scene, floors: string[], entered = false) {
+  if (!floors.length) return {};
+  return {
+    [revealedFloorsPath]:Array.from(new Set([...revealedNetFloors(scene),...floors])),
+    ...(entered ? {[enteredFloorsPath]:Array.from(new Set([...enteredNetFloors(scene),...floors]))} : {}),
+  };
+}
+
+export function netObjectOnRevealedFloor(scene: Scene, token: TokenDocument, revealed: ReadonlySet<string>) {
+  const marker = tokenObject(token) ?? rootObject(token) ??
+    (get(token,scope+"generatedIce") as FloorObject | undefined);
+  if (!marker) return false;
+  if (revealed.has(marker.floorId)) return true;
+  const occupied = tokenRoom(scene,token);
+  return !!occupied && revealed.has(occupied.id);
+}
+
+function passwordsByFloor(scene:Scene,unlocked:string[]) {
+  const kinds=new Set(objectCatalog().filter(entry=>(entry.template ?? entry.id)==="password").map(entry=>entry.id));
+  const opened=new Set(unlocked);
+  const passwords=new Map<string,ReturnType<typeof netFloorObjects>>();
+  for (const object of netFloorObjects(scene,(marker,id)=>kinds.has(marker.kind) && !opened.has(id))) {
+    if (!object.floorId) continue;
+    const group=passwords.get(object.floorId) ?? [];
+    group.push(object);
+    passwords.set(object.floorId,group);
+  }
+  return passwords;
+}
+
+export function floorPasswords(scene:Scene,floorId:string,unlocked:string[]) {
+  return passwordsByFloor(scene,unlocked).get(floorId) ?? [];
+}
+
+export function netMoveBlock(scene:Scene,run:NetRun,actor:Actor,origin:Room,destination:Room) {
+  if (destination.parentId!==origin.id) return;
+  if (netRestricted(actor,"restrictMovement")) return "An active NET effect blocks movement deeper into the NET.";
+  if (!(run.opened && passwordInfo(scene)) && floorPasswords(scene,origin.id,run.session?.unlocked ?? []).length)
+    return "Backdoor this floor's Password before advancing.";
+}
+
+export function passageMovementUpdates(scene:Scene,unlocked:string[]) {
+  const changes: {_id:string; move:WallDocument["move"]}[] = [];
+  const passwords=passwordsByFloor(scene,unlocked);
+  for (const wall of scene.walls) {
+    const passage=netPassage(wall);
+    if (!passage) continue;
+    const move=passwords.has(passage.source) ? CONST.WALL_MOVEMENT_TYPES.NORMAL : CONST.WALL_MOVEMENT_TYPES.NONE;
+    if (wall.move!==move) changes.push({_id:wall.id!,move});
+  }
+  return changes;
+}
+
+export async function revealPathfinder(scene:Scene,run:NetRun,command:Command) {
+  const message=command.messageId ? game.messages?.get(command.messageId) : undefined;
+  const card=message && get(message,scope+"pathfinder") as PathfinderCard|undefined;
+  const state=run.session;
+  const pending=state?.pendingScouts?.find(row=>row.key===card?.key);
+  if (!message || !message.author?.isGM || !card || card.sceneId!==scene.id || card.runId!==run.id ||
+      card.resolved!==undefined || !state || !pending || run.exiting) throw Error("This Pathfinder roll is no longer pending.");
+  const origin=mapFor(scene)?.rooms.find(room=>room.id===pending.originId);
+  if (!origin) throw Error("The Pathfinder starting floor is missing.");
+  const levels=command.levels;
+  if (levels!==undefined && (!Number.isSafeInteger(levels) || levels<0)) throw Error("Enter a whole number of levels starting at zero.");
+  const floors=levels===undefined ? pending.raw : pathfinderFloors(scene,origin,state,Infinity,await objectsFor(scene),levels);
+  state.pendingScouts=state.pendingScouts!.filter(row=>row.key!==card.key);
+  state.scoutedFloors=Array.from(new Set([...(state.scoutedFloors ?? []),...floors]));
+  await scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,floors)});
+  await message.update({[scope+"pathfinder.resolved"]:floors.length});
+}
+
+function pathfinderFloors(scene:Scene,origin:Room,state:SessionState,check:number,architecture: Awaited<ReturnType<typeof objectsFor>>,levels?:number) {
+  const floors:string[] = [];
+  const savedById=new Map(architecture.floors.map(floor=>[floor.id,floor]));
+  const savedByPosition=new Map(architecture.floors.map(floor=>[floor.depth+":"+floor.branch,floor]));
+  const passwords=passwordsByFloor(scene,state.unlocked);
+  const children=new Map<string,Room[]>();
+  for (const room of mapFor(scene)?.rooms ?? []) {
+    if (!room.parentId) continue;
+    const siblings=children.get(room.parentId) ?? [];
+    siblings.push(room);
+    children.set(room.parentId,siblings);
+  }
+  const visited=new Set([origin.id]);
+  const search=[{room:origin,distance:0}];
+  for (const {room,distance} of search) {
+    if (levels!==undefined && distance>=levels) continue;
+    const blocked=levels===undefined && (passwords.get(room.id) ?? []).some(({marker})=>{
+      const floor=savedById.get(marker.floorId) ?? savedByPosition.get(room.depth+":"+room.branch);
+      const object=placedObject(floor,marker);
+      return !/^\d+$/.test(object.dv) || Number(object.dv)>check;
+    });
+    if (blocked) continue;
+    for (const child of children.get(room.id) ?? []) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      if (floors.length>=check) return floors;
+      floors.push(child.id);
+      search.push({room:child,distance:distance+1});
+    }
+  }
+  return floors;
+}
+
+export function rootObject(token:TokenDocument) {
+  return get(token,scope+"generatedRoot") as {kind:"root";floorId:string} | undefined;
+}
+
+async function grantFileAccess(run:NetRun,uuid:string) {
+  const user=game.users?.get(run.userId);
+  if (!game.user?.isActiveGM || !user || user.isGM) return;
+  // Only world pages selected on the saved File can receive a grant.
+  const page=linkedPage(uuid);
+  if (!page) {
+    ui.notifications?.warn("Eye-Dee succeeded, but the File's linked Journal Page is unavailable.");
+    return;
+  }
+  await grantPageAccess(page,user);
+}
+
+async function objectsFor(scene:Scene) {
+  const uuid=linksFor(scene)?.architectureUuid;
+  const item=uuid && await fromUuid(uuid);
+  if (!(item instanceof Item) || String(item.type)!=="netarch") throw Error("The linked architecture is unavailable.");
+  return readArchitecture(item);
+}
+
+const slug = (name:string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g,"-");
+
+async function interceptBrainDamage(scene:Scene,run:NetRun,defender:Actor,tokenId:string,messageId:string) {
+  const combat=(run.combatId ? game.combats?.get(run.combatId) : undefined) ?? meatspaceCombat(scene,true);
+  const path=scope+"shieldHits";
+  const defenderRun=runnersFor(scene).find(member=>member.avatarId===tokenId);
+  const key=(defender.uuid ?? defenderRun?.bodyUuid ?? tokenId).replaceAll(".","_")+"_";
+  const hits=combat && get(combat,path) as Record<string,{messageId:string;name:string}>|undefined;
+  const previous=Object.entries(hits ?? {}).find(([id,hit])=>id.startsWith(key) && hit.messageId===messageId);
+  if (previous) return previous[1].name;
+  const shield=activeDefender(defender,"shield");
+  if (!shield || hits?.[key+shield.id]) return;
+  const flag=path+"."+key+shield.id;
+  if (combat) await combat.update({[flag]:{messageId,name:shield.name}});
+  try { await changeProgram(defender,shield,false); }
+  catch (error) { if (combat) await combat.update({[path+".-="+key+shield.id]:null}); throw error; }
+  return shield.name;
+}
+
+export function programProfile(program:Item, definitions=netDefinitions("programs")) {
+  const name=program.name.toLowerCase();
+  return definitions.find(entry=>entry.name.toLowerCase()===name || entry.id===slug(name));
+}
+
+function profileFor(activity:Activity,program?:Item) {
+  if (activity.id==="activate-program") {
+    if (!program) throw Error("Choose a program installed on the equipped deck.");
+    const definition=programProfile(program);
+    const native=nativeProgramClass(program);
+    if (!definition?.mechanics && !native) throw Error("Configure this installed program in NETTools Programs first.");
+    const hostile=get(program,"system.class")==="antipersonnelattacker";
+    const attacking=native==="Attacker" || !native && definition?.programClass==="Attacker";
+    const damageTargets=hostile ? ["netrunner"] as const : ["program","ice"] as const;
+    const damage=damageTargets.flatMap(target=>{
+      const value=String(get(program,"system.damage."+(target==="ice" ? "blackIce" : "standard")) ?? "");
+      const operation=hostile ? "brainDamage" : "rezDamage";
+      return value && value!=="0" ? [{operation,target,value} as Outcome] : [];
+    });
+    const mechanics:Mechanics=definition?.mechanics ?? {
+      actionCost:1,check:attacking ? "programAttack" : "none",
+      targets:attacking ? [...damageTargets] : ["self"],outcomes:attacking ? damage : [],
+    };
+    return {id:definition?.id ?? slug(program.name),name:program.name,effect:definition?.effect,
+      programClass:native ?? definition?.programClass,mechanics};
+  }
+  const definition=netDefinitions("netActions").find(entry=>entry.id===activity.id);
+  if (!definition?.mechanics) throw Error("This NET Action has no configured mechanics.");
+  return definition;
+}
+
+export function activityNeedsRoll(actor:Actor,activity:Activity,run:NetRun) {
+  if (activity.id==="move" || activity.id==="direct-ice" || activity.id==="control" && activity.target && run.session?.nodeControls?.some(node=>node.id===activity.target && node.owner===run.id)) return false;
+  const program=activity.program ? installedPrograms(actor).find(item=>item.id===activity.program) : undefined;
+  const check=profileFor(activity,program).mechanics?.check;
+  return !!check && check!=="none" && check!=="gm";
+}
+
+export function activityActionCost(id:string,program?:Item) {
+  return profileFor({id},program).mechanics?.actionCost;
+}
+
+const evaluateOutcome = async (formula:string) => {
+  if (!/^[+-]?(?:\d{0,2}d\d{1,3}|\d{1,4})$/i.test(formula.trim())) throw Error("Use a signed integer or one dice term in the mechanics catalog.");
+  return new Roll(formula).evaluate();
+};
+
+type ResolvedTarget = {kind:TargetKind; name:string; dv?:number; actor?:Actor; program?:Item; id?:string; demon?:boolean; tokenUuid?:string; journalPageUuid?:string; stats?:Record<string,string|number>};
+
+function placedObject(floor:ReturnType<typeof readArchitecture>["floors"][number]|undefined,marker:FloorObject) {
+  const object=floor?.objects.find(candidate=>candidate.id===marker.objectId) ?? (marker.slot===undefined ? undefined : floor?.objects[marker.slot]);
+  if (!object) throw Error("Save and rebuild this architecture to identify this object.");
+  return object;
+}
+
+function objectTarget(id:string,marker:FloorObject,draft:Awaited<ReturnType<typeof objectsFor>>,room:Room):ResolvedTarget {
+  const floor=draft.floors.find(candidate=>candidate.id===marker?.floorId) ??
+    draft.floors.find(candidate=>candidate.depth===room.depth && candidate.branch===room.branch);
+  if (marker?.kind==="root" && floor?.id===draft.rootId) return {kind:"architecture",name:"Root"};
+  const object=placedObject(floor,marker);
+  const entry=objectCatalog().find(candidate=>candidate.id===object.kind);
+  const kind=entry?.template ?? object.kind;
+  const targetKind=kind==="controlnode" ? "node" : kind==="password" || kind==="file" ? kind :
+    entry?.group==="Black ICE" || kind==="blackice" || entry?.group==="Demon" || kind==="demon" ? "ice" : undefined;
+  if (!targetKind) throw Error("This floor object has no supported NET target type.");
+  const stats=Object.fromEntries(entry?.fields.filter(field=>!field.instanceOnly && field.initial!=="")
+    .map(field=>[field.key,field.initial]) ?? []);
+  Object.assign(stats,object.properties);
+  return {kind:targetKind,name:String(object.properties.name || entry?.label || marker.kind),
+    journalPageUuid:typeof object.properties.journalPageUuid==="string" ? object.properties.journalPageUuid : undefined,
+    id,demon:entry?.group==="Demon" || kind==="demon",dv:/^\d+$/.test(object.dv) ? Number(object.dv) : undefined,tokenUuid:String(object.properties.tokenUuid ?? ""),stats};
+}
+
+export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:Activity,turn:string, verify:()=>void, resolution?:{exchange:NetExchange;user:User;damage?:PendingDamage},rollInput?:NetRollOptions) {
+  const state=foundry.utils.deepClone(run.session ?? freshState());
+  if (!mapFor(scene)) throw Error("Save the NetArch to rebuild its playable floors before using these actions.");
+  const origin=avatarRoom(scene,run);
+  const program=installedPrograms(actor).find(item=>item.id===activity.program);
+  if (activity.program && !program) throw Error("Choose a program installed on the equipped deck.");
+  if (activity.id==="move") {
+    const destination=origin && adjacentRooms(scene,origin).find(room=>room.id===activity.target);
+    if (!origin || !destination) throw Error("Choose a connected floor.");
+    const blocked=netMoveBlock(scene,run,actor,origin,destination);
+    if (blocked) throw Error(blocked);
+    return {cost:0, apply:async()=>{
+      const token=scene.tokens.get(run.avatarId);
+      if (!token) throw Error("The NET avatar is unavailable.");
+      verify();
+      await token.update({x:destination.x,y:destination.y});
+    }};
+  }
+
+  const definition=profileFor(activity,program), mechanics=definition.mechanics!;
+  const profileId=definition.id ?? activity.id;
+  const limitsKey=activity.id==="activate-program" && program ? program.id! : profileId;
+  if (mechanics.usesPerRun !== undefined && (state.used[limitsKey] ?? 0)>=mechanics.usesPerRun) throw Error("This entry has reached its use limit for the run.");
+  const lastUse=state.turnUses[limitsKey];
+  const turnCount=lastUse?.turn===turn ? lastUse.count : 0;
+  if (turn && mechanics.usesPerTurn !== undefined && turnCount>=mechanics.usesPerTurn) throw Error("This entry has reached its use limit for this turn.");
+  const active=program && activeProgram(program,state.programs);
+  if (activity.id==="deactivate-program" && !active) throw Error("Choose an active program to derez.");
+  if (activity.id==="activate-program" && active) throw Error("This program is already active.");
+  if (program && activity.id==="activate-program" && mechanics.activeCopies !== undefined) {
+    const copies=installedPrograms(actor).filter(item=>item.name===program.name && activeProgram(item,state.programs));
+    if (copies.length>=mechanics.activeCopies) throw Error("This program has reached its active-copy limit.");
+  }
+
+  let target:ResolvedTarget;
+  if (activity.target) {
+    const tile=scene.tiles.get(activity.target);
+    const token=scene.tokens.get(activity.target);
+    const root = token && rootObject(token);
+    const marker = token && tokenObject(token);
+    if (root) {
+      if (!origin || token.hidden || tokenRoom(scene,token)?.id !== origin.id)
+        throw Error("Choose the Root on the runner's floor.");
+      target={kind:"architecture",name:token.name,id:token.id!};
+    } else if (token && marker) {
+      if (!origin || token.hidden || objectTokenFloor(scene,token)!==origin.id) throw Error("Choose a visible object on the runner's floor.");
+      target=objectTarget(token.id!,marker,await objectsFor(scene),origin);
+    } else if (tile) {
+      if (!origin || tile.hidden || tileFloor(scene,tile)!==origin.id) throw Error("Choose a visible object on the runner's floor.");
+      const marker=tileObject(tile);
+      if (!marker) throw Error("Choose a visible NET object.");
+      target=objectTarget(tile.id!,marker,await objectsFor(scene),origin);
+    } else if (token?.actor && token.id!==run.avatarId && !token.hidden &&
+        tokenRoom(scene,token)?.id===origin?.id && origin) {
+      const participant=runnersFor(scene).find(member=>member.avatarId===token.id);
+      const defender=participant ? physicalScene(scene)?.tokens.find(doc=>doc.uuid===participant.bodyUuid)?.actor : token.actor;
+      if (!defender) throw Error("The defender’s body is unavailable.");
+      const isIce=String(defender.type).toLowerCase()==="blackice" || String(defender.type)==="demon";
+      const programTarget=activity.targetProgram && installedPrograms(defender).find(item=>item.id===activity.targetProgram);
+      if (activity.targetProgram && (!programTarget || !activeProgram(programTarget) || isIce)) throw Error("Choose an active program on the defender’s deck.");
+      target=programTarget ? {kind:"program",name:programTarget.name,actor:defender,program:programTarget,id:token.id!} :
+        {kind:isIce ? "ice" : "netrunner",name:token.name,actor:defender,id:token.id!,demon:String(defender.type)==="demon"};
+    } else throw Error("Choose a target on the runner's floor.");
+  } else if (activity.id==="deactivate-program" && program) {
+    target={kind:"program",name:program.name,id:program.id!};
+  } else {
+    const kind=mechanics.targets.includes("self") ? "self" : "architecture";
+    target={kind,name:kind==="self" ? actor.name : scene.name};
+  }
+  if (!mechanics.targets.includes(target.kind)) throw Error("Choose a valid target for this NET action.");
+  if (activity.id==="virus" && !target.id && !activity.target) throw Error("Choose the Root on the runner's floor.");
+  if (target.kind==="ice" && target.id && (target.actor ? get(target.actor,"system.stats.rez.value") : state.iceRez?.[target.id])===0) throw Error("This Black ICE or Demon is already derezzed.");
+  if (activity.id==="backdoor" && state.unlocked.includes(target.id!)) throw Error("This Password is already open.");
+  const control=activity.id==="control" && target.kind==="node";
+  const node=control ? state.nodeControls.find(row=>row.id===target.id) : undefined;
+  const isDevice=node?.owner===run.id;
+  const device=isDevice && physicalScene(scene)?.tokens.find(token=>token.uuid===target.tokenUuid);
+  if (isDevice && !device) throw Error("This Control Node has no available linked token.");
+  if (isDevice && node.lastTurn===nodeTurn(turn)) throw Error("This Control Node already activated this turn.");
+
+  if (resolution && !resolution.user.isGM && !(target.actor ?? (target.kind==="self" ? actor : undefined))?.testUserPermission(resolution.user,"OWNER"))
+    throw Error("Only a GM or the defender’s owner can roll its defense.");
+  const role=actor.items.get(String(get(actor,"system.roleInfo.activeNetRole")));
+  const rank=Number(run.demon ? get(actor,"system.stats.interface") : get(role ?? {},"system.rank"));
+  if (!Number.isInteger(rank) || rank<1) throw Error("Select a NET role with Interface.");
+  const iceBonus=run.demon ? 0 : iceCheckModifier(scene,run,mechanics.check==="programAttack" ? "programAttack" : activity.id);
+  const checkBonuses=run.demon ? 0 : installedPrograms(actor).filter(item=>activeProgram(item,state.programs)).map(item=>{
+    const definition=netDefinitions("programs").find(entry=>entry.id===slug(item.name) || entry.name.toLowerCase()===item.name.toLowerCase());
+    const configured=definition?.mechanics?.outcomes.filter(outcome=>outcome.operation==="checkModifier" && outcome.subject===profileId)
+      .reduce((total,outcome)=>total+(Number(outcome.value)||0),0);
+    if (configured===undefined) return 0;
+    const native=Array.from(item.effects ?? []).filter(effect=>!effect.disabled && effect.transfer)
+      .flatMap(effect=>effect.changes).filter(change=>change.key==="bonuses."+profileId)
+      .reduce((total,change)=>total+(Number(change.value)||0),0);
+    return configured-native;
+  }).reduce((total,delta)=>total+delta,0);
+  const mode=isDevice ? "none" : mechanics.check;
+  const cost=mechanics.actionCost;
+  if (cost === undefined || !Number.isSafeInteger(cost) || cost<0) throw Error("Set a NET Action cost in the catalog before using this entry.");
+  if (mode==="interfaceDV" && target.dv===undefined) throw Error("Set a DV on this object in the architecture editor.");
+  const contested=mode==="programAttack" || mode==="interfaceDefense" || mode==="interfacePerception" || mode==="opposedInterface";
+  if (resolution && !contested && !resolution.exchange.single) throw Error("This entry’s defense rules changed. Ask the GM to cancel the pending attack.");
+  const defender=target.actor;
+  const defense=target.demon ? "interface" : mode==="interfacePerception" ? "per" : "def";
+  const defenderRole=defender?.items.get(String(get(defender,"system.roleInfo.activeNetRole")));
+  const rating=Number(target.program ? get(target.program,"system.def") :
+    target.kind==="netrunner" ? get(defenderRole ?? {},"system.rank") :
+      target.stats?.[defense] ?? get(defender ?? {},"system.stats."+defense));
+  if (contested && !Number.isFinite(rating)) throw Error("Set the defender’s Interface, DEF, or PER before rolling.");
+  const ratingLabel=target.program ? "Program DEF" : target.kind==="netrunner" || defense==="interface" ? "Interface" : defense.toUpperCase();
+  const sliding=mode==="interfacePerception" && target.id ? scene.tokens.get(target.id) : undefined;
+  if (mode==="interfacePerception" && (target.demon || !sliding || !pursuingIce(sliding,run))) throw Error("Slide requires pursuing non-Demon Black ICE.");
+  const rolling=mode!=="none" && mode!=="gm";
+  const options=netRollOptions(rolling ? rollInput : undefined);
+  return {cost,apply:()=>withNetLuck(resolution ? defender : actor,options.luck,async()=>{
+    verify();
+    const terms=[{label:"Interface",value:rank}];
+    const ordinaryAttack=mode==="programAttack" && definition.programClass==="Attacker" && target.kind==="netrunner" && !!defender;
+    const programAtk=Number(get(program ?? {},"system.atk") ?? mechanics.attack ?? 0) || 0;
+    const flak=ordinaryAttack && activeDefender(defender,"flak");
+    if (mode==="programAttack") terms.push({label:"Program ATK",value:programAtk});
+    if (flak && programAtk) terms.push({label:"Flak",value:-programAtk});
+    if (checkBonuses) terms.push({label:"Program bonus",value:checkBonuses});
+    if (iceBonus) terms.push({label:"Black ICE modifier",value:iceBonus});
+    if (activity.id==="cloak" && !resolution && gear(actor,"swifty") && state.used.swiftyClean) throw Error("Swifty Clean allows one Cloak action per run.");
+    let attack:NetRoll|undefined=resolution ? {total:resolution.exchange.attack,breakdown:resolution.exchange.attackBreakdown ?? String(resolution.exchange.attack)}
+      : rolling ? await netCheck(terms,options,
+        await nativeNetRoll(actor,activity.id,mode==="programAttack" ? program : undefined,undefined,checkBonuses+iceBonus,options,flak ? programAtk : 0),
+        contested ? definition.name+" · Attack" : definition.name) : undefined;
+    if (activity.id==="cloak" && attack && !resolution && gear(actor,"swifty")) {
+      const second=await netCheck(terms,options,await nativeNetRoll(actor,activity.id,undefined,undefined,checkBonuses+iceBonus,options),"Swifty Clean");
+      const best=second.total>attack.total ? second : attack;
+      attack={...best,breakdown:"Swifty Clean ("+attack.total+", "+second.total+"). "+best.breakdown};
+      state.used.swiftyClean=1;
+    }
+    const check=attack?.total;
+    const automaticDefense=contested && target.kind==="ice" && !target.demon && !resolution;
+    const newExchange=()=>openExchange(scene,run.id,{
+      attack:check ?? 0,attackBreakdown:attack?.breakdown,attackHTML:attack?.html,attackDice:attack?.diceJSON,rollerId:run.userId,
+      activity,turn,title:definition.name,attacker:actor.name,target:target.name,speakerTokenId:run.avatarId,
+      ...(contested ? {defense:{label:ratingLabel,value:rating},automaticDefense} : {single:true}),
+    },defender ?? (target.kind==="self" ? actor : undefined));
+    if (contested && !resolution && !automaticDefense) {
+      verify();
+      const pending=await newExchange();
+      try {
+        verify();
+        await scene.update(sessionUpdate(scene,run,{...state,exchange:pending}));
+      } catch (error) {
+        await finishExchange(pending,"cancelled");
+        throw error;
+      }
+      return;
+    }
+    let opposed:number | undefined;
+    let defenseRoll:NetRoll|undefined;
+    if (mode==="interfaceDV") opposed=node?.total ?? target.dv;
+    if (contested) {
+      const defenseOptions=automaticDefense ? netRollOptions() : options;
+      const defendingRun=target.kind==="netrunner" ? runnersFor(scene).find(member=>member.avatarId===target.id) : undefined;
+      const defenseModifier=defendingRun ? iceCheckModifier(scene,defendingRun,"defense") : 0;
+      const defenseTerms=[{label:ratingLabel,value:rating}];
+      if (defenseModifier) defenseTerms.push({label:"Black ICE modifier",value:defenseModifier});
+      defenseRoll=resolution?.damage?.defense ?? await netCheck(defenseTerms,defenseOptions,defender ? await nativeNetRoll(defender,"defense",target.program,
+        target.program ? "def" : target.kind==="ice" ? defense : undefined,defenseModifier,defenseOptions) : undefined,"Defense");
+      defenseRoll.rollerId ??= resolution?.user.id ?? undefined;
+      opposed=defenseRoll.total;
+    }
+    const hit=!!resolution?.damage || opposed===undefined || check!>opposed;
+    let damageSpecs=resolution?.damage?.specs ?? mechanics.outcomes.filter(outcome=>
+      (!outcome.trigger || outcome.trigger==="success") && outcome.target===target.kind && outcome.value &&
+      (outcome.operation==="brainDamage" || outcome.operation==="rezDamage")).map(outcome=>{
+      const defaultFormula=stockMechanics.get(profileId)?.mechanics.outcomes.find(row=>row.operation===outcome.operation && row.target===outcome.target)?.value;
+      const nativeFormula=program && (defaultFormula===undefined || outcome.value===defaultFormula) && nativeProgramClass(program)==="Attacker" &&
+        typeof get(program,"system.damage."+(target.kind==="ice" ? "blackIce" : "standard"))==="string"
+        ? String(get(program,"system.damage."+(target.kind==="ice" ? "blackIce" : "standard"))) : undefined;
+      const formula=nativeFormula ?? outcome.value!;
+      const brain=outcome.operation==="brainDamage";
+      return {formula,label:brain ? "Brain Damage" : "REZ Damage",
+        reduction:0,multiplier:brain ? brainMultiplier(defender) : 1,group:outcome.rollGroup};
+    });
+    let shieldName=resolution?.damage?.shieldName;
+    if (hit && !resolution?.damage && damageSpecs.some(spec=>spec.label==="Brain Damage") && defender) {
+      if (ordinaryAttack && resolution) {
+        shieldName=await interceptBrainDamage(scene,run,defender,target.id!,resolution.exchange.messageId);
+        if (shieldName) damageSpecs=damageSpecs.filter(spec=>spec.label!=="Brain Damage");
+      }
+      if (!shieldName) {
+        const reduction=await brainDamageReduction(defender);
+        for (const spec of damageSpecs) if (spec.label==="Brain Damage") spec.reduction=reduction;
+      }
+    }
+    const hasSecondary=mechanics.outcomes.some(outcome=>(!outcome.trigger || outcome.trigger==="success") &&
+      outcome.target===target.kind && outcome.operation!=="brainDamage" && outcome.operation!=="rezDamage");
+    if (hit && !resolution?.damage && (damageSpecs.length || mode==="programAttack" && (!shieldName || hasSecondary))) {
+      verify();
+      const pending=resolution?.exchange ?? await newExchange();
+      try {
+        await offerDamage(pending,defenseRoll ?? {total:opposed ?? 0,breakdown:""},damageSpecs,run.userId,target.name,target.program?.id ?? undefined,shieldName);
+        if (!resolution) await scene.update(sessionUpdate(scene,run,{...state,exchange:pending}));
+      } catch (error) {
+        if (!resolution) await finishExchange(pending,"cancelled");
+        throw error;
+      }
+      return;
+    }
+    const messages=[definition.name+(check===undefined ? "" : " "+check+(opposed===undefined ? "" : " vs "+opposed+(hit ? " (success)" : " (failed)")))];
+    let identifiedPage:string|undefined;
+    const update:Record<string,unknown>={};
+    const original:Record<string,unknown>={};
+    let programChange:boolean | undefined;
+    let programDamage=0;
+    let revealedFloors:string[]=[];
+    let pathfinder:PathfinderCard|undefined;
+    const effects: {outcome:Outcome;value:number;time:number}[]=[];
+    const sharedRolls=new Map<string,{total:number|null}>();
+    const outcomeRolls:string[]=[];
+    const damageRolls:NetDamageRoll[]=[];
+    const secondaryEffects:string[]=shieldName ? [shieldName+" stopped the brain damage and derezzed."] : [];
+    resolution?.damage?.specs.forEach((spec,index)=>{
+      const stored=resolution.damage?.rolls?.[index];
+      if (spec.group && stored) sharedRolls.set(spec.group,stored);
+    });
+    const roll=async(formula:string,key?:string)=>{
+      const cached=key && sharedRolls.get(key);
+      if (cached) return cached;
+      const dice=await evaluateOutcome(formula);
+      outcomeRolls.push(formula+" = "+dice.total);
+      if (key) sharedRolls.set(key,dice);
+      return dice;
+    };
+    if (hit) {
+      if (activity.id==="activate-program" && program && definition.programClass!=="Attacker") {
+        programChange=true;
+        state.programs.push({id:program.id!});
+        messages.push(program.name+" activated.");
+      }
+      if (activity.id==="deactivate-program" && program) {
+        programChange=false;
+        state.programs=state.programs.filter(entry=>entry.id!==program.id);
+        messages.push(program.name+" derezzed.");
+      }
+      for (const outcome of mechanics.outcomes) {
+        if (outcome.trigger && outcome.trigger!=="success") continue;
+        if (outcome.operation==="unlock" && target.id) state.unlocked.push(target.id);
+        else if (outcome.operation==="identifyFile" && target.id) {
+          if (activity.id==="eye-dee" && target.kind==="file") identifiedPage=target.journalPageUuid;
+          if (!state.identified.includes(target.id)) state.identified.push(target.id);
+          const title=scene.tokens.get(target.id)?.name || target.name;
+          const files=state.files ??= [];
+          if (!files.some(file=>file.id===target.id)) files.push({id:target.id,title,
+            ...(target.journalPageUuid ? {journalPageUuid:target.journalPageUuid} : {})});
+          messages.push("Identified "+title+".");
+        }
+        else if (outcome.operation==="claimNode" && control && target.id && !isDevice && check!==undefined) {
+          const grant=await controlGrant(scene,run,target.tokenUuid,state.nodeControls);
+          const claim={id:target.id,owner:run.id,total:check,...(grant ? {grant} : {})};
+          if (node) {
+            delete node.grant;
+            Object.assign(node,claim);
+          }
+          else state.nodeControls.push(claim);
+          messages.push("Took control of "+target.name+".");
+        }
+        else if (outcome.operation==="recordCloak" && check!==undefined) state.cloak=check;
+        else if (outcome.operation==="revealMap" && outcome.target===target.kind && check!==undefined && origin) {
+          const floors=pathfinderFloors(scene,origin,state,Math.max(0,Math.floor(check)),await objectsFor(scene));
+          if (activity.id==="pathfinder") {
+            const key=foundry.utils.randomID();
+            pathfinder={sceneId:scene.id!,runId:run.id,key};
+            (state.pendingScouts??=[]).push({key,originId:origin.id,raw:floors});
+            continue;
+          }
+          state.scoutedFloors=Array.from(new Set([...(state.scoutedFloors ?? []),...floors]));
+          revealedFloors=floors;
+          messages.push(floors.length ? `Scouted ${floors.length} ${floors.length===1 ? "floor" : "floors"} ahead.` : "No further floors revealed.");
+        }
+        else if (outcome.operation==="operateDevice" && isDevice && device) {
+          node.lastTurn=nodeTurn(turn);
+          messages.push(target.name+" activated. GM resolves the linked device action.");
+        }
+        else if ((outcome.operation==="brainDamage" || outcome.operation==="rezDamage") && outcome.target===target.kind && outcome.value) {
+          if (shieldName && outcome.operation==="brainDamage") continue;
+          const spec=damageSpecs[damageRolls.length]!;
+          const stored=resolution?.damage?.rolls?.[damageRolls.length];
+          const brain=outcome.operation==="brainDamage";
+          const reduction=spec.reduction;
+          if (!stored) throw Error("The recorded damage roll is unavailable.");
+          const recorded=stored;
+          const amount=Math.max(0,recorded.total);
+          damageRolls.push(recorded);
+          if (target.program && outcome.operation==="rezDamage") {
+            const previous=Number(get(target.program,"system.rez.value"));
+            const wasRezzed=previous>programDamage;
+            programDamage+=amount;
+            const remaining=Math.max(0,previous-programDamage);
+            if (wasRezzed && remaining===0) secondaryEffects.push(target.program.name+" derezzed.");
+            messages.push(target.program.name+" REZ "+previous+" → "+remaining+(remaining===0 ? " (derezzed)." : "."));
+            continue;
+          }
+          const path=outcome.operation==="brainDamage" ? runnerHpPath : "system.stats.rez.value";
+          const current=Number(target.actor ? update[path] ?? get(target.actor,path) : target.kind==="ice" && target.id ? state.iceRez?.[target.id] ?? target.stats?.maxRez : NaN);
+          if (target.actor && Number.isFinite(current)) {
+            original[path]=get(target.actor,path);
+            update[path]=Math.max(0,current-Math.max(0,amount-reduction)*(spec.multiplier ?? 1));
+            if (reduction>0) messages.push("Brain damage reduced by up to "+reduction+".");
+          } else if (target.id && target.kind==="ice" && Number.isFinite(current)) {
+            const left=Math.max(0,current-amount);
+            (state.iceRez ??= {})[target.id]=left;
+            messages.push(target.name+" has "+left+" REZ remaining.");
+          } else secondaryEffects.push("GM must apply "+spec.label+" to "+target.name+".");
+          if (target.actor && Number.isFinite(current)) messages.push(target.name+" "+(brain ? "HP" : "REZ")+" "+current+" → "+update[path]+".");
+        } else if (["statModifier","actionModifier","restrictMovement","restrictExit","unsafeExit","ignite","destroyProgram","evadeICE","installVirus"].includes(outcome.operation)) {
+          if (outcome.target!==target.kind) continue;
+          const value=outcome.value ? (await roll(outcome.value,outcome.rollGroup)).total! : 0;
+          const time=outcome.time ? (await roll(outcome.time,outcome.rollGroup && outcome.rollGroup+"-duration")).total! : 0;
+          effects.push({outcome,value,time});
+        }
+      }
+      if (definition.effect) messages.push(definition.effect);
+      if (mechanics.notes && (mode==="gm" || mode==="interfaceResult" || isDevice)) messages.push(mechanics.notes);
+    }
+    if (mechanics.usesPerRun !== undefined) state.used[limitsKey]=(state.used[limitsKey] ?? 0)+1;
+    if (turn && mechanics.usesPerTurn !== undefined) state.turnUses[limitsKey]={turn,count:turnCount+1};
+    const effectActor=target.kind==="self" ? actor : target.program ? undefined : target.actor;
+    const combat=run.combatId ? game.combats?.get(run.combatId) : undefined;
+    const planned=effectActor && effects.length ? planNetEffects(effectActor,definition.name,effects,combat) : undefined;
+    if (planned?.details.length) secondaryEffects.push("Applied to "+target.name+": "+planned.details.join(". ")+".");
+    let ejectRun:string|undefined;
+    const afterCommit:Array<()=>Promise<string>>=[];
+    for (const {outcome,value,time} of effects) {
+      if (effectActor && outcome.operation==="destroyProgram" && outcome.condition==="randomOrdinaryProgram") {
+        afterCommit.push(async()=>{
+          const destroyed=await applyProgramEffect(effectActor,{kind:"program",action:"destroy",target:"installed",
+            includeIce:false,count:Math.max(0,Math.floor(value))});
+          return destroyed.join(" ") || "No eligible programs to destroy.";
+        });
+        continue;
+      }
+      if (effectActor && outcome.operation==="ignite") {
+        afterCommit.push(()=>igniteRunner(effectActor,{kind:"ignite",severity:"mild",respectInsulation:outcome.condition==="uninsulated"}));
+        continue;
+      }
+      if (outcome.operation==="unsafeExit" && target.kind==="netrunner" && resolution) {
+        const victim=runnersFor(scene).find(member=>member.avatarId===target.id);
+        if (victim) {
+          if (gear(target.actor,"barrier")) secondaryEffects.push("KRASH Barrier prevented disconnection.");
+          else {
+            ejectRun=victim.id;
+            secondaryEffects.push("Unsafe Jack Out.");
+          }
+          continue;
+        }
+      }
+      if (outcome.operation==="evadeICE" && sliding) {
+        secondaryEffects.push("Move to another floor to break pursuit.");
+        continue;
+      }
+      if (planned?.handled.has(outcome)) continue;
+      const operation=outcome.operation.replace(/([A-Z])/g," $1").toLowerCase();
+      const subject=outcome.subject && outcome.subject!=="none" ? " ("+outcome.subject.toUpperCase()+")" : "";
+      const delta=outcome.value ? " "+value : "";
+      const duration=outcome.time ? " for "+time+" "+outcome.duration : "";
+      secondaryEffects.push("GM resolves "+operation+subject+delta+duration+".");
+    }
+    state.status=[...messages,...secondaryEffects].join(" ");
+    if (resolution) state.exchange=null;
+    verify();
+    const previousRez=target.program && get(target.program,"system.rez.value");
+    if (program && programChange!==undefined) await changeProgram(actor,program,programChange,scene.tokens.get(run.avatarId));
+    if (target.actor && target.program && programDamage) await nativeRezDamage(target.actor,target.program,programDamage);
+    if (target.actor && Object.keys(update).length) await target.actor.update(update);
+    let effectIds:string[]=[];
+    const wallUpdates=state.unlocked.length!==(run.session?.unlocked.length ?? 0) ? passageMovementUpdates(scene,state.unlocked) : [];
+    const previousMovement=wallUpdates.map(({_id})=>({_id,move:scene.walls.get(_id)!.move}));
+    try {
+      if (effectActor && planned?.data.length) {
+        const created=await effectActor.createEmbeddedDocuments("ActiveEffect",planned.data);
+        effectIds=created.map(effect=>effect.id!);
+      }
+      if (wallUpdates.length) await scene.updateEmbeddedDocuments("Wall",wallUpdates);
+      const save=()=>scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,revealedFloors)});
+      if (control && !isDevice) await saveControls(run.session?.nodeControls ?? [],state.nodeControls,save);
+      else await save();
+    } catch (error) {
+      if (previousMovement.length) await scene.updateEmbeddedDocuments("Wall",previousMovement);
+      if (effectIds.length) await effectActor!.deleteEmbeddedDocuments("ActiveEffect",effectIds);
+      if (target.actor && Object.keys(original).length) await target.actor.update(original);
+      if (program && programChange!==undefined) await changeProgram(actor,program,!programChange,scene.tokens.get(run.avatarId));
+      if (target.program && programDamage) await target.program.update({"system.rez.value":previousRez,"system.isRezzed":true} as Record<string,unknown>);
+      throw error;
+    }
+    // Commit the exchange before deleting items so a failed scene write cannot cause a second deletion on retry.
+    for (const apply of afterCommit) {
+      try { secondaryEffects.push(await apply()); }
+      catch (error) {
+        console.error(error);
+        secondaryEffects.push("GM must check the secondary effect of "+definition.name+".");
+      }
+    }
+    const cardDetail=(damageSpecs.length || shieldName ? secondaryEffects : [...messages,...secondaryEffects]).join(" ");
+    if (identifiedPage) {
+      // The successful check is already committed. A failed permission write
+      // must not refund the action or undo identification.
+      await grantFileAccess(run,identifiedPage).catch(error=>{
+        console.error(error);
+        ui.notifications?.warn("Eye-Dee succeeded, but NETTools could not grant Observer access to the linked Journal Page.");
+      });
+    }
+    if (resolution || automaticDefense) {
+      if (sliding && hit && origin) await slidePastIce(sliding,origin.id);
+      const exchange=resolution?.exchange ?? await newExchange().catch(error=>{console.error(error);return null;});
+      if (!exchange) return;
+      await finishExchange(exchange,{defense:opposed ?? 0,defenseRoll,defenseBreakdown:defenseRoll?.breakdown,defenseHTML:defenseRoll?.html,
+        outcomeBreakdown:outcomeRolls.join(" · "),hit,detail:cardDetail,damage:damageRolls});
+      return ejectRun;
+    }
+    if (!run.demon && hit && activity.id==="control" && !isDevice) await breakNetStealth(scene,run);
+    const uuid=linksFor(scene)?.architectureUuid;
+    if (pathfinder && uuid && check!==undefined) await discoverJournal(uuid,run.userId,check).catch(error=>{
+      console.error(error);
+      ui.notifications?.warn("Pathfinder succeeded, but the discovery page could not be shared. Check the NetArch Discovery Page setting.");
+    });
+    const breakdown=[attack?.breakdown,...outcomeRolls].filter(Boolean).join(" · ");
+    const content=netActionContent(definition.name,cardDetail,attack,[],damageRolls,breakdown);
+    await ChatMessage.create({content,speaker:ChatMessage.getSpeaker({actor}),
+      flags:{"pneuma-nettools":{space:"netspace",...(pathfinder ? {pathfinder} : {}),header:{title:definition.name,attackerName:actor.name,
+        ...(activity.target ? {defenderName:target.name,defender:scene.tokens.get(activity.target)?.uuid} : {})}}}
+    }).catch(error=>console.error(error));
+  })};
+}

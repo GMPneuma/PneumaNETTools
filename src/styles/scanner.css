@@ -1,0 +1,274 @@
+.pneuma-scanner .window-content { padding: 12px; }
+.pneuma-scanner .ap-header { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; }
+.pneuma-scanner .ap-result { font-weight: 700; }
+.pneuma-scanner select { width: 100%; min-width: 0; }
+.pneuma-scanner .notes { font-size: 12px; opacity: 0.85; line-height: 1.4; margin: 8px 0; }
+.pneuma-scanner .ap-selection-tools { display: flex; gap: 8px; align-items: center; margin: 10px 0 6px; }
+.pneuma-scanner .ap-selection-tools button { width: auto; padding: 0 10px; }
+.pneuma-scanner .ap-selection-count { margin-left: auto; white-space: nowrap; font-size: 12px; }
+.pneuma-scanner .ap-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--color-border-light-tertiary, #8886); }
+.pneuma-scanner .ap-control-table { margin: 0; width: 100%; }
+.pneuma-scanner .ap-control-table th, .pneuma-scanner .ap-control-table td { padding: 7px 6px; text-align: left; overflow-wrap: anywhere; }
+.pneuma-scanner .ap-control-table th { font-size: 12px; }
+.pneuma-scanner .ap-control-table td { font-size: 12px; }
+.pneuma-scanner tr[hidden] { display: none; }
+.pneuma-scanner .ap-control-table td small { display: block; opacity: 0.8; }
+.pneuma-scanner .ap-distance { white-space: nowrap; }
+.pneuma-scanner .ap-name-button { border: none; background: none; text-align: left; padding: 0; line-height: 1.4; font-weight: 600; }
+.pneuma-scanner .ap-icon-button { width: 28px; min-width: 28px; padding: 0; border: none; background: none; }
+.pneuma-scanner .ap-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; border: 1px solid #0005; }
+.pneuma-scanner .ap-empty { padding: 16px; text-align: center; }
+.pneuma-scanner .ap-editor-form .form-group { margin-bottom: 12px; }
+.pneuma-scanner .ap-editor-form .form-fields { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.pneuma-ap-hud [hidden] { display: none !important; }
+/* RED adds its DV control asynchronously after the HUD render hook. */
+#token-hud.pneuma-ap-hud .dv-table-selector { display: none !important; }
+.pneuma-scanner .ap-control-table { min-width: 1010px; table-layout: fixed; }
+.pneuma-scanner .ap-control-table .ap-toggle { width: 78px; text-align: center; vertical-align: middle; }
+.pneuma-scanner .ap-name-edit { display: flex; align-items: center; gap: 4px; }
+.pneuma-scanner .ap-name-button { flex: 1; min-width: 0; }
+.pneuma-scanner tfoot { border-top: 2px solid var(--color-border-light-tertiary, #888); }
+.pneuma-scanner .ap-list { max-height: 420px; overflow: auto; }
+/* Keep bulk controls outside the list's scrolling viewport. */
+.pneuma-scanner-panel .window-content { overflow: hidden; }
+.pneuma-scanner-panel .ap-scanner-body { display: flex; flex-direction: column; min-height: 0; }
+.pneuma-scanner-panel .ap-scanner-body > :not(.ap-list) { flex-shrink: 0; }
+.pneuma-scanner-panel .ap-list { flex: 1 1 auto; min-height: 0; }
+/* Inline AP controls inherit the row surface, including under Foundry themes. */
+.pneuma-scanner-panel .ap-name-edit > button {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: inherit;
+  text-shadow: none;
+}
+.pneuma-scanner-panel .ap-name-edit > button:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
+}
+
+.pneuma-scanner-panel .ap-roll-card > .chat-message { list-style: none; margin: 0; }
+
+.pneuma-scanner .ap-player-owned { display: flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; }
+
+.pneuma-type-manager .ap-types-form { display: flex; flex-direction: column; max-height: 78vh; }
+.pneuma-type-manager .ap-types-form > .notes, .pneuma-type-manager .ap-type-head { flex: 0 0 auto; }
+.pneuma-type-manager .ap-types-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; max-height: 480px; scrollbar-gutter: stable; }
+.pneuma-type-manager .ap-type-head, .pneuma-type-manager .ap-type-row { display: grid; grid-template-columns: 30px 48px minmax(130px, 1fr) minmax(180px, 1.5fr); gap: 10px; align-items: center; padding: 8px 4px; }
+.pneuma-type-manager .ap-type-head { font-weight: bold; padding-right: 20px; }
+.pneuma-type-manager .ap-type-row { border-top: 1px solid var(--color-border-light-tertiary, #bbb); }
+.pneuma-type-manager .ap-type-row > input { min-width: 0; }
+.pneuma-type-manager .ap-type-preview { width: 44px; height: 44px; object-fit: contain; padding: 4px; border: 1px solid #777; border-radius: 4px; background: #333; box-sizing: border-box; }
+.pneuma-type-manager .ap-type-image, .pneuma-type-manager .ap-type-footer { display: flex; gap: 6px; align-items: center; }
+.pneuma-type-manager .ap-type-image input { min-width: 0; flex: 1; }
+.pneuma-type-manager .ap-type-image button { width: 32px; flex: 0 0 32px; }
+.pneuma-type-manager .ap-type-footer { margin-top: 12px; flex-shrink: 0; }
+
+
+.pneuma-scanner .ap-scene-color { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
+.pneuma-scanner .ap-scene-color input { width: 48px; height: 26px; }
+
+.pneuma-scanner .ap-control-table.ap-hide-reveal-all { min-width: 932px; }
+
+.pneuma-scanner .ap-control-table .ap-col-select { width: 32px; }
+.pneuma-scanner .ap-control-table .ap-col-name { width: 22%; }
+.pneuma-scanner .ap-control-table .ap-col-net { width: 17%; }
+.pneuma-scanner .ap-control-table .ap-col-distance { width: 65px; }
+.pneuma-scanner .ap-control-table .ap-col-toggle { width: 78px; }
+.pneuma-scanner .ap-list-header { overflow: hidden; border: 1px solid var(--color-border-light-tertiary, #8886); border-bottom: 0; }
+.pneuma-scanner .ap-list-header, .pneuma-scanner .ap-list { scrollbar-gutter: stable; }
+
+.pneuma-scanner .ap-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); align-items: start; gap: 8px; margin-bottom: 6px; }
+.pneuma-scanner .ap-top-controls { min-width: 0; }
+.pneuma-scanner .ap-runner-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+.pneuma-scanner .ap-top-controls .ap-player-owned, .pneuma-scanner .ap-top-controls .ap-scene-color { margin-top: 12px; }
+.pneuma-scanner .ap-selection-tools { align-items: flex-end; flex-wrap: wrap; }
+.pneuma-scanner .ap-radius-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+.pneuma-scanner .ap-radius-field input { width: 90px; }
+.pneuma-scanner .ap-selection-count { align-self: center; }
+.pneuma-scanner-panel .ap-roll-preview { height: 280px; overflow: auto; margin: 0; }
+.pneuma-scanner-panel .ap-roll-card { width: 100%; margin: 0; }
+.pneuma-scanner .ap-bulk-bar { display: block; overflow: hidden; scrollbar-gutter: stable; padding: 0; border: 1px solid var(--color-border-light-tertiary, #8886); border-top: 0; }
+.pneuma-scanner .ap-bulk-apply > button { min-width: 80px; }
+.pneuma-scanner .ap-top .ap-runner-field { width: 100%; }
+.pneuma-scanner .ap-top-controls .ap-player-owned,
+.pneuma-scanner .ap-top-controls .ap-scene-color { margin-top: 8px; }
+.pneuma-scanner .ap-list .ap-control-table td { padding-top: 2px; padding-bottom: 2px; }
+
+/* Scanner-only section styling, using the Payouts palette. */
+.pneuma-scanner-panel {
+  --ap-blue: #2b6f9f;
+  --ap-green: #287d3c;
+  --ap-purple: #765095;
+  --ap-rule: var(--color-border-light-tertiary, #b5b3a4);
+}
+.pneuma-scanner-panel .ap-header {
+  border: 1px solid var(--ap-rule);
+  border-left: 3px solid #a51e32;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.045);
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+.pneuma-scanner-panel .ap-header i { margin-right: 5px; opacity: 0.7; }
+.pneuma-scanner-panel .ap-result { font-size: 13px; }
+.pneuma-scanner-panel .ap-top-controls {
+  border: 1px solid var(--ap-rule);
+  border-left: 3px solid var(--ap-blue);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ap-blue) 5%, transparent);
+  padding: 8px 10px;
+}
+.pneuma-scanner-panel .ap-section-title {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ap-blue);
+  line-height: 1.3;
+}
+.pneuma-scanner-panel .ap-section-title i { margin-right: 4px; }
+.pneuma-scanner-panel .ap-player-owned,
+.pneuma-scanner-panel .ap-scene-color { gap: 6px; }
+.pneuma-scanner-panel .ap-selection-tools {
+  border-top: 1px solid var(--ap-rule);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+.pneuma-scanner-panel .ap-selection-count {
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ap-blue) 10%, transparent);
+  font-weight: 600;
+}
+.pneuma-scanner-panel input[type="checkbox"] { accent-color: var(--ap-blue); }
+.pneuma-scanner-panel .ap-discovery-title {
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--ap-green);
+  border: 1px solid var(--ap-rule);
+  border-left: 3px solid var(--ap-green);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in srgb, var(--ap-green) 6%, transparent);
+}
+.pneuma-scanner-panel .ap-list-header,
+.pneuma-scanner-panel .ap-list,
+.pneuma-scanner-panel .ap-bulk-bar { border-color: var(--ap-rule); }
+.pneuma-scanner-panel .ap-list-header thead {
+  background: color-mix(in srgb, var(--ap-green) 11%, transparent);
+  color: inherit;
+  text-shadow: none;
+  border-bottom: 1px solid var(--ap-rule);
+}
+.pneuma-scanner-panel .ap-control-table { border: 0; background: transparent; }
+.pneuma-scanner-panel .ap-list tbody tr { background: rgba(0, 0, 0, 0.025); }
+.pneuma-scanner-panel .ap-list tbody tr:nth-child(even) { background: rgba(0, 0, 0, 0.055); }
+.pneuma-scanner-panel .ap-list tbody tr:hover { background: color-mix(in srgb, var(--ap-green) 9%, transparent); }
+.pneuma-scanner-panel .ap-list tbody tr:has([data-ap-select]:checked) { background: color-mix(in srgb, var(--ap-green) 13%, transparent); }
+.pneuma-scanner-panel .ap-control-table td small { margin-left: 32px; font-size: 11px; }
+.pneuma-scanner-panel .ap-bulk-bar {
+  border-top: 1px solid var(--ap-rule);
+  border-radius: 0 0 4px 4px;
+  background: color-mix(in srgb, var(--ap-purple) 8%, transparent);
+}
+.pneuma-scanner-panel .ap-bulk-bar tr { background: transparent; }
+.pneuma-scanner-panel .ap-bulk-bar strong { color: var(--ap-purple); }
+.pneuma-scanner-panel .ap-bulk-bar input[type="checkbox"] { accent-color: var(--ap-purple); }
+.pneuma-scanner-panel .ap-bulk-apply button:not(:disabled) {
+  border-color: var(--ap-purple);
+  color: var(--ap-purple);
+  font-weight: 700;
+}
+html[data-cpr-theme="darkmode"] .pneuma-scanner-panel {
+  --ap-blue: #6eb4e3;
+  --ap-green: #79c98c;
+  --ap-purple: #bd99dc;
+}
+
+.pnt-settings-section {
+  border: 1px solid var(--color-border-light-tertiary, #b5b3a4);
+  border-left: 3px solid #2b6f9f;
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin: 8px 0 16px;
+  min-width: 0;
+  background: rgba(43, 111, 159, 0.05);
+}
+.pnt-settings-section > legend { font-weight: 700; padding: 0 5px; }
+.pnt-settings-section .ap-radius-disabled { opacity: 0.5; }
+
+/* Place scene and list controls with the content they affect. */
+.pneuma-scanner-panel .ap-header { flex-wrap: wrap; }
+.pneuma-scanner-panel .ap-header .ap-scene-color { margin: 0 0 0 auto; }
+.pneuma-scanner-panel .ap-top-controls .ap-radius-field { margin-top: 5px; }
+.pneuma-scanner-panel .ap-radius-field > span { white-space: nowrap; }
+.pneuma-scanner-panel .ap-radius-field small { font-size: 11px; font-weight: 400; margin-left: 8px; }
+.pneuma-scanner-panel .ap-discovery-title { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.pneuma-scanner-panel .ap-discovery-title .ap-section-title { margin: 0; color: inherit; }
+.pneuma-scanner-panel .ap-discovery-title .ap-selection-tools { margin: 0; padding: 0; border: 0; align-items: center; }
+.pneuma-scanner-panel .ap-discovery-title .ap-selection-tools button { font-size: 12px; font-weight: 400; }
+
+/* Scene color follows its title; the footer's selection area stays neutral. */
+.pneuma-scanner-panel .ap-header { justify-content: flex-start; }
+.pneuma-scanner-panel .ap-header .ap-scene-color { margin: 0; }
+.pneuma-scanner-panel .ap-header .ap-result { margin-left: auto; }
+.pneuma-scanner-panel .ap-bulk-bar { background: transparent; border: 0; border-left: 1px solid transparent; border-right: 1px solid transparent; border-radius: 0; }
+.pneuma-scanner-panel .ap-bulk-bar td:not(.ap-footer-selection) {
+  background: color-mix(in srgb, var(--ap-purple) 8%, transparent);
+  border-top: 1px solid var(--ap-rule);
+  border-bottom: 1px solid var(--ap-rule);
+}
+.pneuma-scanner-panel .ap-bulk-bar .ap-bulk-label { border-left: 1px solid var(--ap-rule); }
+.pneuma-scanner-panel .ap-bulk-bar td:last-child { border-right: 1px solid var(--ap-rule); }
+.pneuma-scanner-panel .ap-footer-selection .ap-selection-tools { margin: 0; padding: 0; border: 0; flex-wrap: nowrap; align-items: center; gap: 6px; }
+.pneuma-scanner-panel .ap-footer-selection .ap-selection-tools button { font-size: 12px; padding: 0 6px; white-space: nowrap; }
+
+.pneuma-scanner-panel .ap-runner-row { display: flex; align-items: flex-end; gap: 12px; }
+.pneuma-scanner-panel .ap-runner-row .ap-runner-field { flex: 0 0 50%; min-width: 0; width: 50%; }
+.pneuma-scanner-panel .ap-runner-row .ap-player-owned { flex: 0 0 auto; margin: 0; min-height: 32px; white-space: nowrap; }
+.pneuma-scanner-panel .ap-radius-field > span { white-space: normal; }
+
+.pneuma-scanner-panel .ap-dynamic-name,
+.pneuma-scanner-panel .ap-dynamic-label { color: var(--ap-green); }
+.pneuma-scanner-panel .ap-dynamic-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pneuma-scanner-panel .ap-list input[type="checkbox"] { accent-color: var(--ap-green); }
+
+.pneuma-scanner-panel .ap-selection-count { background: #28633a; color: #ffffff; }
+
+.chat-message button.pneuma-open-scanner {
+  display: block;
+  width: 100%;
+  margin: 10px 0 2px;
+  padding: 8px 12px;
+  min-height: 36px;
+  height: auto;
+  border: 1px solid var(--color-border-dark, #999);
+  border-radius: 4px;
+  background: var(--color-bg-option, #e3e3df);
+  color: var(--color-text-primary, #242829);
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+  text-shadow: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.chat-message button.pneuma-open-scanner:hover { border-color: var(--color-border-highlight, #ff6400); }
+.chat-message button.pneuma-open-scanner:focus-visible { outline: 2px solid var(--color-border-highlight, #ff6400); outline-offset: 2px; }
+.chat-message button.pneuma-open-scanner:active { transform: translateY(1px); box-shadow: none; }
+
+.pneuma-scanner-panel .ap-controls-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.pneuma-scanner-panel .ap-controls-heading .ap-section-title { margin: 0; }
+.pneuma-scanner-panel button.ap-hide-all { width: auto; padding: 3px 10px; background: #9b2335; color: #fff; border: 1px solid #741a28; border-radius: 4px; font-weight: 700; white-space: nowrap; }
+.pneuma-scanner-panel button.ap-hide-all:hover { background: #b62a40; }
+.pneuma-scanner-panel button.ap-hide-all:focus-visible { outline: 2px solid #9b2335; outline-offset: 2px; }
+
+.pneuma-scanner-panel .ap-top > .ap-header { margin: 0; }
+.pneuma-scanner-panel .ap-list-header th, .pneuma-scanner-panel .ap-bulk-bar td { padding-block: 3px; }
+.pneuma-scanner-panel .ap-name-edit > button { min-height: 22px; height: auto; line-height: 1.25; margin-block: 0; }
+.pneuma-scanner-panel .ap-scanner-body > .notes { margin: 3px 0; }
+.pneuma-nettools-ap-footer { display: flex; justify-content: flex-end; gap: 0.5rem; }
+.pneuma-nettools-ap-footer > button { flex: 0 0 auto; width: auto; }

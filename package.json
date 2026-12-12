@@ -1,0 +1,22 @@
+{
+  "name": "pneuma-nettools",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "pnpm build && node --test scripts/obstacle.test.mjs scripts/run.test.mjs scripts/architecture-model.test.mjs scripts/architecture-catalog.test.mjs scripts/architecture-scene.test.mjs scripts/net-floor-display.test.mjs tests/netarch/*.test.mjs scripts/access-point-combat-test.mjs scripts/deck-gear.test.mjs",
+    "test:browser": "node --test scripts/interface.test.mjs scripts/architecture-editor.test.mjs scripts/type-manager-browser-test.mjs"
+  },
+  "devDependencies": {
+    "fvtt-types": "npm:@league-of-foundry-developers/foundry-vtt-types@13.346.0-beta.20250812191140",
+    "handlebars": "4.7.9",
+    "playwright": "1.62.1",
+    "typescript": "^5.7.3"
+  }
+}

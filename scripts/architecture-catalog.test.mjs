@@ -1,0 +1,390 @@
+import assert from "node:assert/strict";
+import {access, readFile} from "node:fs/promises";
+import {beforeEach, test} from "node:test";
+import {ensureBundledNetActors} from "../dist/scripts/bundled-net-actors.js";
+import {
+  catalogRevision, customEntry, customField, customIceProfile, DEFAULT_OBJECTS, objectCatalog, registerObjectCatalog,
+  rootArtwork, ROOT_ART, saveObjectCatalog, setCustomTemplate,
+} from "../dist/scripts/architecture-catalog.js";
+import {iceStats, newIceEffect, stockIceProfiles} from "../dist/scripts/ice-attack-profile.js";
+
+let stored, registration;
+beforeEach(() => {
+  let serial = 0;
+  globalThis.foundry = {utils: {randomID: () => String(++serial)}};
+  globalThis.game = {
+    user: {isGM: true},
+    settings: {
+      register(scope, key, options) {
+        assert.equal(scope + "." + key, "pneuma-nettools.objectCatalog");
+        registration = options;
+        stored = structuredClone(options.default);
+      },
+      get: () => stored,
+      async set(scope, key, value) {
+        assert.equal(scope + "." + key, "pneuma-nettools.objectCatalog");
+        stored = structuredClone(value);
+        return value;
+      },
+    },
+  };
+  registerObjectCatalog();
+});
+
+test("catalog uses native floor, ICE and artwork identifiers, with a separate Root marker", () => {
+  assert.equal(registration.scope, "world");
+  assert.deepEqual(stored, {overrides: {}, custom: []});
+  const entries = objectCatalog();
+  assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length);
+  const floor = "CPR.netArchitecture.floor.options.";
+  for (const id of ["password", "file", "controlnode"]) {
+    const entry = entries.find(entry => entry.id === id);
+    assert.equal(entry.native.content, floor + id);
+    assert.equal(entry.native.blackice, "--");
+    assert.equal(entry.fields.find(field => field.key === "dv").type, "number");
+  }
+  for (const name of ["Asp", "Dragon", "Giant", "Hellhound", "Killer", "Kraken", "Liche", "Raven", "Sabertooth", "Scorpion", "Skunk", "Wisp"]) {
+    const entry = entries.find(entry => entry.id === "ice-" + name.toLowerCase());
+    assert.deepEqual(entry.native, {content: "CPR.global.programClass.blackice", blackice: floor + "blackIce." + name.toLowerCase()});
+    assert.equal(entry.art, "icons/svg/item-bag.svg");
+  }
+  assert.equal(entries.find(entry => entry.id === "blackice").native.blackice, "--");
+  assert.equal(entries.find(entry => entry.id === "demon-imp").native, undefined);
+  assert.equal(entries.some(entry => entry.id === "root"), false);
+  assert.equal(rootArtwork(), ROOT_ART);
+});
+
+test("stock and custom ICE keep a world actor reference and use its current portrait", async () => {
+  game.actors = [{uuid:"Actor.asp",type:"blackIce",img:"asp.webp"}];
+  const entries = objectCatalog();
+  const asp = entries.find(entry=>entry.id==="ice-asp");
+  const custom = customEntry();
+  setCustomTemplate(custom,"blackice");
+  asp.actorUuid = custom.actorUuid = "Actor.asp";
+  await saveObjectCatalog([...entries,custom],ROOT_ART,catalogRevision());
+  game.actors[0].img = "new.webp";
+  for (const id of [asp.id,custom.id]) {
+    const entry = objectCatalog().find(entry=>entry.id===id);
+    assert.equal(entry.art,"new.webp");
+    assert.equal(entry.actorUuid,"Actor.asp");
+    assert.deepEqual(entry.fields.map(field=>field.key),["name"]);
+  }
+  const demon = entries.find(entry => entry.id === "demon-efreet");
+  assert.deepEqual(demon.fields.filter(field => field.stat).map(field => field.key),
+    ["interface", "actions", "combatNumber", "maxRez"]);
+});
+
+test("custom ICE saves multiple typed effects and keeps all ten stats selectable", async () => {
+  const custom = customEntry();
+  setCustomTemplate(custom,"blackice");
+  custom.iceProfile={target:"program",damage:" 4D6+2 ",destroyAtZero:true,effects:[
+    {...newIceEffect("stats"),stats:Object.keys(iceStats),minimum:0},
+    {...newIceEffect("checks"),checks:["slide","backdoor","defense"]},
+    {...newIceEffect("program"),action:"derez",target:"hit",count:3},
+    {...newIceEffect("restrict"),duration:"rounds",time:"2d6",jackOut:false},
+    newIceEffect("ignite"),newIceEffect("actions"),newIceEffect("eject"),
+    {kind:"manual",text:" Resolve the alarm. "},
+  ]};
+  await saveObjectCatalog([...objectCatalog(),custom],ROOT_ART,catalogRevision());
+  const loaded=objectCatalog().find(entry=>entry.id===custom.id);
+  const saved=customIceProfile(custom.id);
+  assert.deepEqual(loaded.iceProfile,saved);
+  assert.equal(saved.damage,"4d6+2");
+  assert.equal(saved.effects[0].stats.length,10);
+  assert.equal(saved.effects[2].count,1);
+  assert.equal(saved.effects[7].text,"Resolve the alarm.");
+  assert.equal(stockIceProfiles.size,12);
+  loaded.iceProfile.damage="@dice";
+  await assert.rejects(saveObjectCatalog([loaded],ROOT_ART,catalogRevision()),/Damage must be/);
+  loaded.iceProfile.damage="";
+  loaded.iceProfile.effects[0].stats=[];
+  await assert.rejects(saveObjectCatalog([loaded],ROOT_ART,catalogRevision()),/Select at least one valid stat/);
+  loaded.iceProfile.effects[0].stats=["int"];
+  loaded.iceProfile.target="personnel";
+  await assert.rejects(saveObjectCatalog([loaded],ROOT_ART,catalogRevision()),/eligible target/);
+  assert.deepEqual(customIceProfile(custom.id),saved);
+});
+
+test("the bundled Actors appear under NETTools and supply the default named ICE links", async t => {
+  const folder = new URL("../dist/assets/net-actors/", import.meta.url);
+  const templates = JSON.parse(await readFile(new URL("actors.json", folder), "utf8"));
+  const counts = {BlackICE:12, Blanks:16, Demon:3, NetObjects:4, Programs:15};
+  for (const [name, count] of Object.entries(counts)) {
+    assert.equal(templates.filter(template => template.folder === name).length, count);
+  }
+  assert.equal(templates.length, 50);
+  const artworkOnly=templates.filter(({actor})=>["blackIce","demon"].includes(actor.type));
+  assert.equal(artworkOnly.length,47);
+  for (const {id,actor} of artworkOnly) {
+    assert.equal(actor.system,undefined,id);
+    assert.equal(actor.prototypeToken.delta,undefined,id);
+    assert.deepEqual(actor.items,[],id);
+    assert.deepEqual(actor.effects,[],id);
+  }
+  const prefix = "modules/pneuma-nettools/assets/net-actors/";
+  const paths = new Set(templates.flatMap(({actor}) => [actor.img, actor.prototypeToken.texture.src]));
+  assert.equal(paths.size, 84);
+  for (const path of paths) {
+    assert.ok(path.startsWith(prefix));
+    await access(new URL(path.slice(prefix.length), folder));
+  }
+  const readProperty = (obj, path) => path.split(".").reduce((value, key) => value?.[key], obj);
+  Object.assign(foundry.utils, {getRoute: path => path, getProperty: readProperty});
+  Object.assign(game, {actors:[], folders:[]});
+  globalThis.CONST = {DOCUMENT_OWNERSHIP_LEVELS:{NONE:0}};
+  globalThis.Folder = {create: async data => {
+    const folder = {...data, id:String(game.folders.length + 1), folder:game.folders.find(row => row.id === data.folder)};
+    game.folders.push(folder);
+    return folder;
+  }};
+  let batches = 0;
+  globalThis.Actor = {createDocuments: async rows => {
+    batches++;
+    for (const row of rows) game.actors.push({...row, uuid:"Actor." + (game.actors.length + 1)});
+  }};
+  t.mock.method(globalThis, "fetch", async path => {
+    assert.equal(path, prefix + "actors.json");
+    return {ok:true, json:async () => structuredClone(templates)};
+  });
+  await ensureBundledNetActors();
+  assert.equal(batches, 0);
+  game.user.isActiveGM = true;
+  await Promise.all([ensureBundledNetActors(), ensureBundledNetActors()]);
+  assert.equal(batches, 5);
+  assert.equal(game.actors.length, 50);
+  const root = game.folders.find(folder => folder.name === "NETTools");
+  for (const [name, count] of Object.entries(counts)) {
+    const folder = game.folders.find(folder => folder.name === name && folder.folder === root);
+    assert.equal(game.actors.filter(actor => actor.folder === folder.id).length, count);
+  }
+  const asp = game.actors.find(actor => actor.flags["pneuma-nettools"].bundledActor === "ice-asp");
+  asp.img = "worlds/custom-asp.webp";
+  asp.system={stats:{atk:99}};
+  await ensureBundledNetActors();
+  assert.equal(asp.system.stats.atk,99);
+  assert.equal(batches, 5);
+  const entries = objectCatalog();
+  assert.equal(entries.filter(entry => entry.id.startsWith("ice-") && entry.actorUuid).length, 12);
+  const entry = entries.find(entry => entry.id === "ice-asp");
+  assert.equal(entry.actorUuid, asp.uuid);
+  assert.equal(entry.art, asp.img);
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  assert.equal(stored.overrides["ice-asp"], undefined);
+  game.actors.push({uuid:"Actor.custom", type:"blackIce", img:"worlds/custom.webp"});
+  entry.actorUuid = "Actor.custom";
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  assert.equal(objectCatalog().find(entry => entry.id === "ice-asp").actorUuid, "Actor.custom");
+  delete entry.actorUuid;
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  assert.equal(objectCatalog().find(entry => entry.id === "ice-asp").actorUuid, asp.uuid);
+});
+
+test("built-in type labels and art preserve native mappings, and ignored placement values create no overrides", async () => {
+  const draft = objectCatalog();
+  const password = draft.find(entry => entry.id === "password");
+  password.label = " Vault password ";
+  password.art = "worlds/vault/lock.webp";
+  password.fields.find(field => field.key === "dv").initial = "14";
+  assert.equal(objectCatalog().find(entry => entry.id === "password").label, "Password");
+  await saveObjectCatalog(draft, "worlds/vault/root.webp", catalogRevision());
+  assert.deepEqual(stored.overrides, {
+    password: {label: "Vault password", art: "worlds/vault/lock.webp", defaults:{dv:14}},
+  });
+  const saved = objectCatalog().find(entry => entry.id === "password");
+  assert.equal(saved.fields.find(field => field.key === "dv").initial, 14);
+  assert.equal(saved.native.content, "CPR.netArchitecture.floor.options.password");
+  assert.equal(rootArtwork(), "worlds/vault/root.webp");
+  await saveObjectCatalog(structuredClone(DEFAULT_OBJECTS), ROOT_ART, catalogRevision());
+  assert.deepEqual(stored, {overrides: {}, custom: []});
+});
+
+test("custom definitions and property keys survive label, artwork and default changes", async () => {
+  const custom = customEntry();
+  const field = customField();
+  Object.assign(field, {label: "Charges", type: "number", initial: "2", instanceOnly: false});
+  Object.assign(custom, {label: "Sensor grid", art: "worlds/vault/grid.webp"});
+  custom.fields.push(field);
+  const draft = [...objectCatalog(), custom];
+  await saveObjectCatalog(draft, ROOT_ART, catalogRevision());
+  const reopened = objectCatalog();
+  const sensor = reopened.find(entry => entry.id === custom.id);
+  assert.equal(sensor.native, undefined);
+  const charges = sensor.fields.find(value => value.key === field.key);
+  assert.equal(charges.initial, 2);
+  sensor.label = "Tripwire grid";
+  sensor.art = "worlds/vault/tripwire.webp";
+  charges.label = "Remaining charges";
+  charges.initial = 0;
+  await saveObjectCatalog(reopened, ROOT_ART, catalogRevision());
+  assert.equal(stored.custom[0].id, custom.id);
+  assert.deepEqual(stored.custom[0].fields.find(value => value.key === field.key), {
+    key: field.key, label: "Remaining charges", type: "number", initial: 0, instanceOnly: false,
+  });
+});
+
+test("custom types reuse standard properties and preserve extra properties and defaults across a type change", async () => {
+  const entry = customEntry();
+  assert.equal(entry.template, "architecture");
+  const extra = customField();
+  entry.fields.push(extra);
+  const templates = ["password", "file", "controlnode", "blackice", "demon"];
+  for (const template of templates) {
+    setCustomTemplate(entry, template);
+    const exemplar = template === "blackice" ? "ice-asp" : template === "demon" ? "demon-imp" : template;
+    const standard = DEFAULT_OBJECTS.find(value => value.id === exemplar);
+    assert.deepEqual(entry.fields, [...standard.fields, extra]);
+    assert.notEqual(entry.fields[0], standard.fields[0]);
+    assert.equal(entry.group, "Custom");
+    assert.equal(entry.native, undefined);
+  }
+
+  setCustomTemplate(entry, "blackice");
+
+  setCustomTemplate(entry, "demon");
+  entry.fields.find(field => field.key === "actions").initial = "3";
+  await saveObjectCatalog([...objectCatalog(), entry], ROOT_ART, catalogRevision());
+  const reopened = objectCatalog().find(value => value.id === entry.id);
+  assert.equal(reopened.template, "demon");
+  assert.equal(reopened.fields.find(field => field.key === "actions").initial, 3);
+  assert.equal(reopened.fields.some(field => field.key === "atk"), false);
+  setCustomTemplate(reopened, "blackice");
+  assert.deepEqual(reopened.fields.filter(field => field.stat).map(field => field.label), []);
+
+  assert.deepEqual(reopened.fields.at(-1), extra);
+});
+
+test("legacy entries keep their properties until a type is chosen, and retain their identity and defaults after conversion", async () => {
+  const description = {key: "description", label: "Description", type: "multiline", initial: "Legacy notes"};
+  const extra = {key: "attr-legacy", label: "Channels", type: "number", initial: 2};
+  const legacy = {id: "custom-existing", label: "Switchboard", art: "worlds/net/switch.webp", group: "Custom", fields: [description, extra]};
+  stored.custom = [structuredClone(legacy)];
+  const draft = objectCatalog();
+  const entry = draft.find(value => value.id === legacy.id);
+  assert.equal(entry.template, undefined);
+  assert.equal(entry.templateDefaults.description, "Legacy notes");
+  const name = {key: "name", label: "Name", type: "text", initial: "", instanceOnly: true};
+  const instanceExtra = {...extra, instanceOnly: true, initial: ""};
+  assert.deepEqual(entry.fields, [name, {...description, instanceOnly: true, initial: ""}, instanceExtra]);
+  await saveObjectCatalog(draft, ROOT_ART, catalogRevision());
+  assert.equal(stored.custom[0].fields.find(field => field.key === extra.key).initial, 2);
+  assert.equal(stored.custom[0].fields.find(field => field.key === "description").initial, "Legacy notes");
+
+  setCustomTemplate(entry, "controlnode");
+  entry.fields.find(field => field.key === "dv").initial = 10;
+  await saveObjectCatalog(draft, ROOT_ART, catalogRevision());
+  const converted = objectCatalog().find(value => value.id === legacy.id);
+  assert.equal(converted.template, "controlnode");
+  assert.equal(converted.art, legacy.art);
+  assert.equal(converted.fields.some(field => field.key === "description"), false);
+  assert.equal(stored.custom[0].templateDefaults.description, "Legacy notes");
+  assert.deepEqual(converted.fields.find(field => field.key === extra.key), instanceExtra);
+  assert.equal(converted.fields.find(field => field.key === "dv").initial, 10);
+});
+
+test("only reusable fields provide defaults and retired catalog values survive saving", async () => {
+  const oldDefaults = {
+    password: {name: "Gate 9", guards: "Records", description: "Private", dv: 12},
+    file: {name: "Briefing", copy: "Copied", contents: "Old report", description: "Archives"},
+    controlnode: {controller: "Raven", device: "Main turret", operation: "Sentry", dv: 10},
+    "demon-imp": {nodes: "Lobby", description: "Watch", interface: 3},
+    blackice: {class: "antiprogram", atk: 5, effect: "Legacy generic ICE"},
+    demon: {interface: 5, actions: 3},
+  };
+  for (const [id, defaults] of Object.entries(oldDefaults)) stored.overrides[id] = {defaults};
+  const entries = objectCatalog();
+  const get = id => entries.find(entry => entry.id === id);
+  const keys = (entry, instance) => entry.fields.filter(field => !!field.instanceOnly === instance).map(field => field.key);
+  for (const id of ["password", "file", "controlnode", "blackice", "demon"]) assert.deepEqual(keys(get(id), false), []);
+  assert.deepEqual(keys(get("password"), true), ["name", "dv"]);
+  assert.deepEqual(keys(get("file"), true), ["name", "dv", "journalPageUuid"]);
+  assert.deepEqual(keys(get("controlnode"), true), ["name", "dv", "tokenUuid"]);
+  assert.deepEqual(keys(get("demon-imp"), true), ["name"]);
+  assert.deepEqual(keys(get("ice-asp"), true), ["name"]);
+  for (const entry of entries) {
+    assert.ok(keys(entry, true).includes("name"));
+    assert.equal(keys(entry, true).includes("description"),false);
+  }
+  assert.ok(entries.every(entry => entry.fields.every(field => !field.instanceOnly || field.key === "dv" || field.initial === "")));
+  assert.equal(get("demon-imp").fields.find(field => field.key === "interface").initial, 3);
+  get("password").label = "Checkpoint";
+  get("password").fields.find(field => field.key === "dv").initial = 14;
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  for (const [id, defaults] of Object.entries(oldDefaults)) {
+    assert.deepEqual(stored.overrides[id].defaults, id === "password" ? {...defaults,dv:14} : defaults);
+  }
+});
+
+test("custom subtypes keep older defaults through type changes without seeding new placements", async () => {
+  const defaults = {name: "Old relay", device: "Vault door", controller: "Admin", operation: "Unlock", contents: "Map", dv: 8};
+  stored.custom = [{id: "custom-node", label: "Relay", group: "Custom", art: "relay.webp",
+    template: "controlnode", templateDefaults: {...defaults}, fields: []}];
+  const entries = objectCatalog(), entry = entries.find(entry => entry.id === "custom-node");
+  const initial = key => entry.fields.find(field => field.key === key)?.initial;
+  assert.equal(initial("dv"), 8);
+  assert.equal(initial("controller"), undefined);
+  assert.equal(initial("operation"), undefined);
+  assert.equal(initial("device"), undefined);
+  assert.equal(initial("name"), "");
+  setCustomTemplate(entry, "file");
+  assert.deepEqual(entry.fields.map(field => field.key), ["name", "dv", "journalPageUuid"]);
+  assert.equal(initial("journalPageUuid"), "");
+  setCustomTemplate(entry, "controlnode");
+  assert.equal(initial("device"), undefined);
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  assert.deepEqual(stored.custom[0].templateDefaults, defaults);
+});
+
+test("invalid defaults, duplicated IDs, non-GM writes and stale drafts do not replace saved changes", async () => {
+  const revision = catalogRevision();
+  const draft = objectCatalog();
+  const field = draft.find(entry => entry.id === "demon-imp").fields.find(field => field.key === "interface");
+  for (const invalid of ["abc", -1, Infinity]) {
+    field.initial = invalid;
+    await assert.rejects(saveObjectCatalog(draft, ROOT_ART, revision), /numeric default/);
+    assert.equal(catalogRevision(), revision);
+  }
+  field.initial = "";
+  await assert.rejects(saveObjectCatalog([...draft, draft[0]], ROOT_ART, revision), /Duplicate/);
+  game.user.isGM = false;
+  await assert.rejects(saveObjectCatalog(draft, ROOT_ART, revision), /Only a GM/);
+  game.user.isGM = true;
+  field.initial = 4;
+  await saveObjectCatalog(draft, ROOT_ART, revision);
+  assert.deepEqual(stored.overrides["demon-imp"].defaults, {interface: 4});
+  await assert.rejects(saveObjectCatalog(draft, "old.webp", revision), /Another GM/);
+  assert.equal(rootArtwork(), ROOT_ART);
+});
+
+test("custom properties start per placement and explicitly fixed properties retain their values", async () => {
+  const entry = customEntry();
+  const field = customField();
+  assert.equal(field.instanceOnly, true);
+  entry.fields.push(field);
+  const entries = [...objectCatalog(), entry];
+  field.initial = "Draft placeholder";
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  const reopen = () => objectCatalog().find(e => e.id === entry.id);
+  const attr = e => e.fields.find(f => f.key === field.key);
+  assert.equal(attr(reopen()).initial, "");
+  field.instanceOnly = false;
+  field.initial = "Fixed material";
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  assert.equal(attr(reopen()).instanceOnly, false);
+  assert.equal(attr(reopen()).initial, "Fixed material");
+  field.instanceOnly = true;
+  field.initial = "Unsaved value";
+  await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
+  assert.equal(attr(reopen()).initial, "");
+  assert.equal(attr(stored.custom[0]).initial, "Fixed material");
+  assert.equal(attr(stored.custom[0]).instanceOnly, true);
+});
+
+test("an empty legacy DV uses the initial default and invalid catalog DVs cannot be saved",async()=>{
+  stored.overrides.file={defaults:{dv:""}};
+  const entries=objectCatalog(), field=entries.find(entry=>entry.id==="file").fields.find(field=>field.key==="dv");
+  assert.equal(field.initial,6);
+  for(const invalid of [3,21,6.5]){
+    field.initial=invalid;
+    await assert.rejects(saveObjectCatalog(entries,ROOT_ART,catalogRevision()),/numeric default/);
+  }
+});
