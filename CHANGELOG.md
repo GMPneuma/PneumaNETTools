@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 - 2026-12-12
+
+- Click an identified File or **Pathfinder discovery** beneath NET Actions to open its linked Journal Page on demand. Pages stay closed until clicked.
+- The Pathfinder button appears when the runner beats the Discovery DV. The whispered link remains available to the runner and GMs. Buttons clear on jack-out and Observer access persists.
+
 ## 0.4.0 - 2026-12-12
 
 Initial release for Foundry VTT 13 and Cyberpunk RED. Requires libWrapper and an active GM. Combat Tools provides optional Combat Bar and EMP integration.

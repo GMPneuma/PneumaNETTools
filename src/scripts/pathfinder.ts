@@ -25,12 +25,17 @@ export async function saveDiscovery(value:Discovery) {
   await game.settings!.set(MODULE_ID,"pathfinderDiscovery",rows);
 }
 
-export async function discoverJournal(uuid:string,userId:string,total:number) {
+export function discoveryPage(uuid:string,total:number) {
   const {dv,journalPageUuid}=discoveryFor(uuid);
   if (!journalPageUuid || !(total>dv)) return;
   const page=linkedPage(journalPageUuid);
+  if (!page) ui.notifications?.warn("The Pathfinder Discovery Page is unavailable. Check the NetArch settings.");
+  return page;
+}
+
+export async function discoverJournal(page:JournalEntryPage,userId:string) {
   const user=game.users?.get(userId);
-  if (!page || !user) throw Error("The Pathfinder discovery page or runner is missing.");
+  if (!user) throw Error("The Pathfinder runner is missing.");
   await grantPageAccess(page,user);
   await ChatMessage.create({whisper:[...new Set([userId,...(game.users?.filter(u=>u.isGM).map(u=>u.id!) ?? [])])],
     content:"<p>Pathfinder discovery</p>@UUID["+page.uuid+"]"});

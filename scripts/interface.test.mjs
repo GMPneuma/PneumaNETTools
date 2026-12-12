@@ -908,24 +908,31 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await page.evaluate(()=>{
       window.JournalEntryPage=class {
         testUserPermission(user,level){return user.id==="runner" && level==="OBSERVER" && !window.noAccess;}
-        _onClickDocumentLink(){window.pageOpened=(window.pageOpened ?? 0)+1;}
+        _onClickDocumentLink(){window.openedPages.push(this.uuid);}
       };
-      window.fromUuidSync=uuid=>uuid==="JournalEntry.records.JournalEntryPage.ledger" ? new JournalEntryPage() : null;
+      window.openedPages=[];
+      window.fromUuidSync=uuid=>Object.assign(new JournalEntryPage(),{uuid});
       window.ui={notifications:{warn:message=>window.journalWarning=message}};
       run.session.files[0].journalPageUuid="JournalEntry.records.JournalEntryPage.ledger";
+      run.session.discoveryPageUuid="JournalEntry.records.JournalEntryPage.discovery";
       emitHook("updateCombat");
     });
-    await actionHud.getByTitle(/Open Journal Page/).click({timeout:3000});
-    assert.equal(await page.evaluate(()=>window.pageOpened),1);
+    const discovery=actionHud.getByRole("button",{name:"Pathfinder discovery"});
+    await discovery.waitFor({state:"visible",timeout:3000});
+    assert.deepEqual(await page.evaluate(()=>window.openedPages),[]);
+    await file.click();
+    await discovery.click();
+    assert.deepEqual(await page.evaluate(()=>window.openedPages),["JournalEntry.records.JournalEntryPage.ledger","JournalEntry.records.JournalEntryPage.discovery"]);
     await page.evaluate(()=>{window.noAccess=true;});
     await file.click();
-    assert.equal(await page.evaluate(()=>window.pageOpened),1);
+    assert.equal(await page.evaluate(()=>window.openedPages.length),2);
     assert.match(await page.evaluate(()=>window.journalWarning),/permissions/);
     assert.ok((await file.boundingBox()).y>(await actionHud.locator("output").boundingBox()).y);
     await actionHud.getByRole("button",{name:/Disable logs.*1\/2.*DV 8/}).click();
     assert.deepEqual(await page.evaluate(()=>calls.at(-1)),{id:"virus",target:"root"});
     await page.evaluate(()=>{run.session={};delete run.virus;emitHook("updateCombat");});
     await file.waitFor({state:"detached"});
+    assert.equal(await discovery.count(),0);
     await page.evaluate(()=>{
       document.getElementById("pneuma-eye-hud").style.height="70px";
       actionReadout={value:"1 / 3",description:"Resolve the pending check",blocked:true};

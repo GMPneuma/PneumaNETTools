@@ -108,7 +108,7 @@ Outside combat, world time supplies three-second rounds. Progress pauses away fr
 
 **Poison Flatline** destroys a random installed non-Black ICE program, including inactive programs. **Hellbolt** uses the same insulation check and mild fire status as Hellhound. **Armor** uses its damage reduction from the Programs tab, defaulting to 4.
 
-In the NET Architecture Editor, a GM can choose a Discovery Page and set a Pathfinder DV. A runner who beats that DV gains lasting Observer access to that page only and receives a whispered link shared with GMs. Choose None to disable discovery. Older whole-journal links require a new page selection. Both File and Discovery Page selectors exclude Crew Tools journals.
+In the NET Architecture Editor, a GM can choose a Discovery Page and set a Pathfinder DV. Beating the DV adds a **Pathfinder discovery** button beneath NET Actions until jack-out. Click it to open the page. The runner gains lasting Observer access to that page only and receives a whispered link shared with GMs. Choose None to disable discovery. Older whole-journal links require a new page selection. Both File and Discovery Page selectors exclude Crew Tools journals.
 
 Each Pathfinder roll leaves map scouting pending for the GM. **RAW Reveal** uses the roll and Passwords at the time of the check. **Reveal X levels** scouts that many levels ahead on each branch from the starting floor, even beyond Passwords. Enter 0 to close the roll without revealing anything. Neither choice enters floors or unlocks Passwords.
 

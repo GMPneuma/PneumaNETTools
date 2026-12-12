@@ -854,6 +854,7 @@ test("Pathfinder scouts past a beaten DV without releasing Password movement gat
   await act("pathfinder");
   assert.deepEqual(journal.ownership,{});
   assert.deepEqual(page.ownership,{});
+  assert.equal(f.run.session.discoveryPageUuid,undefined);
   assert.deepEqual(f.run.session.scoutedFloors??[],[]);
   await assert.rejects(reveal(f.runner),/Only a GM/);
   await reveal(f.gm);
@@ -864,6 +865,7 @@ test("Pathfinder scouts past a beaten DV without releasing Password movement gat
   total=6;
   await act("pathfinder");
   assert.equal(page.ownership[f.runner.id],2);
+  assert.equal(f.run.session.discoveryPageUuid,page.uuid);
   assert.deepEqual(journal.ownership,{});
   assert.deepEqual(sibling.ownership,{});
   const link=game.messages.contents.find(card=>card.content.includes("@UUID["+page.uuid+"]"));
@@ -871,6 +873,7 @@ test("Pathfinder scouts past a beaten DV without releasing Password movement gat
   assert.deepEqual(f.run.session.pendingScouts[0].raw,["2","3"]);
   await assert.rejects(reveal(f.gm,-1),/whole number/);
   await reveal(f.gm,2);
+  assert.equal(f.run.session.discoveryPageUuid,page.uuid);
   assert.deepEqual(f.run.session.scoutedFloors,["2","3"]);
   assert.deepEqual(flag(f.net,"flags.pneuma-nettools.run.revealedFloors"),["1","2","3"]);
   assert.deepEqual(flag(f.net,"flags.pneuma-nettools.run.enteredFloors"),["1"]);

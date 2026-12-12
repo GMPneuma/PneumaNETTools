@@ -11,7 +11,7 @@ import { objectCatalog } from "./architecture-catalog.js";
 import { netDefinitions } from "./reference-settings.js";
 import { stockMechanics, type Mechanics, type Outcome, type targets } from "./reference-mechanics.js";
 import type { Command } from "./run-channel.js";
-import {discoverJournal,type PathfinderCard} from "./pathfinder.js";
+import {discoverJournal,discoveryPage,type PathfinderCard} from "./pathfinder.js";
 import {grantPageAccess,linkedPage} from "./journal-pages.js";
 import { netCheck, netRollOptions, withNetLuck, type NetDamageRoll, type NetRoll, type NetRollOptions } from "./net-roll.js";
 import { applyProgramEffect, iceCheckModifier, igniteRunner, pursuingIce, slidePastIce } from "./black-ice.js";
@@ -32,6 +32,7 @@ export interface SessionState {
   unlocked:string[];
   identified:string[];
   files?:{id:string;title:string;journalPageUuid?:string}[];
+  discoveryPageUuid?:string;
   nodeControls:NodeControl[];
   programs:ProgramState[];
   used:Record<string,number>;
@@ -583,6 +584,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     let programDamage=0;
     let revealedFloors:string[]=[];
     let pathfinder:PathfinderCard|undefined;
+    let discovery:JournalEntryPage|undefined;
     const effects: {outcome:Outcome;value:number;time:number}[]=[];
     const sharedRolls=new Map<string,{total:number|null}>();
     const outcomeRolls:string[]=[];
@@ -639,6 +641,9 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
           if (activity.id==="pathfinder") {
             const key=foundry.utils.randomID();
             pathfinder={sceneId:scene.id!,runId:run.id,key};
+            const uuid=linksFor(scene)?.architectureUuid;
+            if (uuid) discovery=discoveryPage(uuid,check);
+            if (discovery) state.discoveryPageUuid=discovery.uuid;
             (state.pendingScouts??=[]).push({key,originId:origin.id,raw:floors});
             continue;
           }
@@ -787,8 +792,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       return ejectRun;
     }
     if (!run.demon && hit && activity.id==="control" && !isDevice) await breakNetStealth(scene,run);
-    const uuid=linksFor(scene)?.architectureUuid;
-    if (pathfinder && uuid && check!==undefined) await discoverJournal(uuid,run.userId,check).catch(error=>{
+    if (discovery) await discoverJournal(discovery,run.userId).catch(error=>{
       console.error(error);
       ui.notifications?.warn("Pathfinder succeeded, but the discovery page could not be shared. Check the NetArch Discovery Page setting.");
     });

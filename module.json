@@ -2,7 +2,7 @@
   "id": "pneuma-nettools",
   "title": "Pneuma's NETTools",
   "description": "Build NET Architectures, manage access points, and run multiplayer netrunning encounters in Cyberpunk RED. Track NET Actions, programs, cyberdeck upgrades, Black ICE, and GM-controlled Demons.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "authors": [
     {
       "name": "GMPneuma"
@@ -35,5 +35,5 @@
   ],
   "url": "https://github.com/GMPneuma/PneumaNETTools",
   "manifest": "https://github.com/GMPneuma/PneumaNETTools/releases/latest/download/module.json",
-  "download": "https://github.com/GMPneuma/PneumaNETTools/releases/download/v0.4.0/pneuma-nettools.zip"
+  "download": "https://github.com/GMPneuma/PneumaNETTools/releases/download/v0.4.1/pneuma-nettools.zip"
 }

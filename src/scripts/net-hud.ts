@@ -155,8 +155,9 @@ function registerNetActionHud() {
     notice.hidden=!readout.blocked;
     const personal=run && run.userId===game.user?.id ? run : undefined;
     const files=personal?.session?.files ?? [];
+    const discovery=personal?.session?.discoveryPageUuid;
     const virus=personal?.virus;
-    const key=JSON.stringify([personal?.id,files,virus,readout.blocked,readout.empty,readout.virusReason]);
+    const key=JSON.stringify([personal?.id,files,discovery,virus,readout.blocked,readout.empty,readout.virusReason]);
     if (detailKey!==key && scene) {
       detailKey=key;
       details.replaceChildren();
@@ -170,12 +171,19 @@ function registerNetActionHud() {
         progress.onclick=()=>void runActivity(scene,{id:"virus",target:virus.root})
           .catch(error=>ui.notifications?.warn(error.message));
       }
-      for (const file of files) {
-        const token=scene.tokens.get(file.id) ?? scene.tiles.get(file.id);
+      const links:{id?:string;title:string;journalPageUuid?:string}[]=[...files];
+      if (discovery) links.push({title:"Pathfinder discovery",journalPageUuid:discovery});
+      for (const file of links) {
+        const token=file.id ? scene.tokens.get(file.id) ?? scene.tiles.get(file.id) : undefined;
         const src=token?.texture.src;
         const link=details.appendChild(document.createElement("button"));
         link.type="button";
         link.title=file.title;
+        if (!file.id) {
+          const icon=link.appendChild(document.createElement("i"));
+          icon.className="fa-solid fa-compass";
+          icon.setAttribute("aria-hidden","true");
+        }
         if (src) {
           const tile=link.appendChild(document.createElement("img"));
           tile.src=src;
