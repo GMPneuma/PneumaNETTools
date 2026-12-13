@@ -3,7 +3,7 @@ import type {Audience, Discovery, Pulse, APChanges, APDetails} from "./data.js";
 import { activeGM } from "./templates.js";
 import { accessPointTypes, typeImage } from "./types.js";
 import { MODULE_ID, TYPES, iconPath } from "./constants.js";
-import { apData, architectureColor, blankDiscovery, isAP, mergeDiscovery, pulseProgress } from "./model.js";
+import { apData, architectureColor, blankDiscovery, discoveryRunnerUsers, isAP, mergeDiscovery, pulseProgress } from "./model.js";
 import { setting, pulseCount } from "./settings.js";
 
 export function requireGM() {
@@ -177,22 +177,23 @@ export async function updateActivePulseSpeed(seconds: number) {
 async function privateDiscovery(doc: TokenDocument, runner: TokenDocument | null, recipients: Audience | null) {
   if (!runner) throw new Error("Choose a Netrunner token.");
   const previous = apData(doc).discovery;
-  if (!recipients && (!previous?.revealed || previous.public || !previous.runners?.includes(runner.uuid))) return previous ?? blankDiscovery();
+  if (!recipients && (!previous?.revealed || previous.public || !previous.runners?.includes(runner.uuid))) {
+    return previous ? { ...previous, runnerUsers: [...discoveryRunnerUsers(previous)] } : blankDiscovery();
+  }
   const old = previous?.revealed && !previous.public ? previous : blankDiscovery();
-  const runnerUsers = { ...(old.runnerUsers ?? {}) };
+  const runnerUsers = discoveryRunnerUsers(old);
   for (const uuid of old.runners ?? []) {
-    if (runnerUsers[uuid]) continue;
+    if (runnerUsers.has(uuid)) continue;
     const token = Array.from(game.scenes!).flatMap((scene) => scene.tokens.contents).find((token) => token.uuid === uuid) ?? await fromUuid(uuid) as TokenDocument | null;
-    runnerUsers[uuid] = token?.actor ? game.users!.filter((user) => !user.isGM && token.actor!.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER)).map((user) => user.id) : [];
+    runnerUsers.set(uuid, token?.actor ? game.users!.filter((user) => !user.isGM && token.actor!.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER)).map((user) => user.id) : []);
   }
   if (recipients) {
-    runnerUsers[runner.uuid] = [...new Set<string>([...(runnerUsers[runner.uuid] ?? []), ...recipients.users])];
-    return { ...mergeDiscovery(old, recipients, runner.uuid), runnerUsers };
+    return mergeDiscovery({ ...old, runnerUsers: [...runnerUsers] }, recipients, runner.uuid);
   }
-  const removed = new Set<string>(runnerUsers[runner.uuid] ?? []);
-  delete runnerUsers[runner.uuid];
-  const retained = new Set<string>(Object.values(runnerUsers).flat());
+  const removed = new Set(runnerUsers.get(runner.uuid) ?? []);
+  runnerUsers.delete(runner.uuid);
+  const retained = new Set([...runnerUsers.values()].flat());
   const users = (old.users ?? []).filter((id) => !removed.has(id) || retained.has(id));
   const runners = (old.runners ?? []).filter((uuid) => uuid !== runner.uuid);
-  return users.length ? { ...old, users, runners, runnerUsers } : blankDiscovery();
+  return users.length ? { ...old, users, runners, runnerUsers: [...runnerUsers] } : blankDiscovery();
 }

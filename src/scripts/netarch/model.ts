@@ -4,7 +4,21 @@ import { DEFAULT_COLOR, MODULE_ID, PALETTE, SCHEMA_VERSION } from "./constants.j
 
 export const isAP = (doc: Pick<TokenDocument, "flags"> | null | undefined) => doc?.flags?.[MODULE_ID]?.accessPoint === true;
 export const apData = (doc: TokenDocument | null | undefined): Partial<APData> => doc?.flags?.[MODULE_ID] ?? {};
-export const blankDiscovery = (): Discovery => ({ revealed: false, public: false, users: [], runners: [] });
+export const blankDiscovery = (): Discovery => ({ revealed: false, public: false, users: [], runners: [], runnerUsers: [] });
+
+export function discoveryRunnerUsers(discovery: Discovery) {
+  const stored = discovery.runnerUsers;
+  if (Array.isArray(stored)) return new Map(stored);
+  const entries = new Map<string, string[]>();
+  if (stored) {
+    for (const uuid of discovery.runners ?? []) {
+      // Earlier releases could store a UUID key literally or expand it into nested flags.
+      const users = stored[uuid] ?? foundry.utils.getProperty(stored, uuid);
+      if (Array.isArray(users)) entries.set(uuid, users);
+    }
+  }
+  return entries;
+}
 
 export function freshAP(type: unknown = "computer", netarch: unknown = "") {
   return {
@@ -28,11 +42,17 @@ export function canSeeAP(doc: TokenDocument | null | undefined, user: User | nul
 
 export function mergeDiscovery(previous: Discovery | undefined, audience: Audience, runnerUuid: string = "") {
   const old = previous?.revealed ? previous : blankDiscovery();
+  const runnerUsers = discoveryRunnerUsers(old);
+  if (runnerUuid && !audience.public) {
+    runnerUsers.set(runnerUuid, [...new Set([...(runnerUsers.get(runnerUuid) ?? []), ...audience.users])]);
+  }
   return {
     revealed: true,
     public: Boolean(old.public || audience.public),
     users: [...new Set<string>([...(old.users ?? []), ...(audience.users ?? [])])],
     runners: [...new Set<string>([...(old.runners ?? []), ...(runnerUuid ? [runnerUuid] : [])])],
+    // Store UUIDs as values so Foundry does not interpret their dots as update paths.
+    runnerUsers: [...runnerUsers],
   };
 }
 

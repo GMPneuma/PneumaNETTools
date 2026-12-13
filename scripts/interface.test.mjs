@@ -20,15 +20,15 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
         "/deck-actions.js":"export const smithyOptions=()=>[];",
         "/native-net.js": await readFile(new URL("../dist/scripts/native-net.js",import.meta.url),"utf8"),
         "/net-roll.js": await readFile(new URL("../dist/scripts/net-roll.js",import.meta.url),"utf8"),
-        "/access.js": "export const accessPointData=()=>undefined, accessPointOptions=()=>[], AP_OUT_OF_RANGE='Out of Range', ALLOW_STEALTH_NETRUNNING='allowStealthNetrunning', stealthNetrunningAllowed=()=>settings.allowStealthNetrunning.value; export const entryAllowed=s=>!s.closed, eligibleBody=(b,u)=>b===body && u===runner, requiresAccessPoint=s=>s.requireAP!==false; export const architectureDiscovered=(s,u)=>u.isGM || !requiresAccessPoint(s) || (s===net && discovered); export const NO_AP_SIGHT=\x27No Line of Sight\x27; export const entryOptions=(b,u)=>!eligibleBody(b,u) ? [] : !requiresAccessPoint(net) ? [{netScene:net}] : (reachable || blockedSight || outOfRange) && discovered ? [{netScene:net,accessPoint:ap,blockedSight,outOfRange}] : [];",
+        "/access.js": "export const accessPointData=()=>undefined, accessPointOptions=()=>[], AP_OUT_OF_RANGE='Out of Range', ALLOW_STEALTH_NETRUNNING='allowStealthNetrunning', stealthNetrunningAllowed=()=>settings.allowStealthNetrunning.value; export const entryAllowed=s=>!s.closed, eligibleBody=(b,u)=>b===body && (u===runner || u.isGM), requiresAccessPoint=s=>s.requireAP!==false; export const architectureDiscovered=(s,u)=>u.isGM || !requiresAccessPoint(s) || (s===net && discovered); export const NO_AP_SIGHT=\x27No Line of Sight\x27; export const entryOptions=(b,u)=>!eligibleBody(b,u) ? [] : !requiresAccessPoint(net) ? [{netScene:net}] : (reachable || blockedSight || outOfRange) && discovered ? [{netScene:net,accessPoint:ap,blockedSight,outOfRange}] : [];",
         "/confirmation.js": await readFile(new URL("../dist/scripts/confirmation.js",import.meta.url),"utf8"),
         "/architecture-entry.js": sheetEntry,
         "/settings.js": await readFile(new URL("../dist/scripts/netarch/settings.js",import.meta.url),"utf8"),
         "/constants.js": "export const MODULE_ID = 'pneuma-nettools';",
         "/architecture-editor.js": "export const openArchitectureEditor = async item => { calls.push('edit:'+item.uuid); };",
         "/run.js": [
-          "export const setJackInAllowed=async(s,v)=>{s.closed=!v}; export const suggestedNetArchName=s=>s.name+'-NetArch(1)'; export const createNetArch = async (s,name) => { game.items.push(Object.assign(new Item(),{name,uuid:'Item.new',type:'netarch'})); game.scenes.push({...net,id:name,uuid:'Scene.'+name,name,public:false,links:{architectureUuid:'Item.new',meatspaceSceneUuid:s.uuid}}); };",
-          "export const linkArchitectureHere = async (s,item)=>{net.links={architectureUuid:item.uuid,meatspaceSceneUuid:s.uuid}; calls.push('link');}; export const setAccessPointRequired=async(s,required)=>{s.requireAP=required;};",
+          "export const setJackInAllowed=async(s,v)=>{s.closed=!v; emitHook('updateScene',s,{'flags.pneuma-nettools.allowJackIn':v});}; export const suggestedNetArchName=s=>s.name+'-NetArch(1)'; export const createNetArch = async (s,name) => { game.items.push(Object.assign(new Item(),{name,uuid:'Item.new',type:'netarch'})); game.scenes.push({...net,id:name,uuid:'Scene.'+name,name,public:false,links:{architectureUuid:'Item.new',meatspaceSceneUuid:s.uuid}}); };",
+          "export const linkArchitectureHere = async (s,item)=>{net.links={architectureUuid:item.uuid,meatspaceSceneUuid:s.uuid}; calls.push('link');}; export const setAccessPointRequired=async(s,required)=>{s.requireAP=required; emitHook('updateScene',s,{'flags.pneuma-nettools.requireAccessPoint':required});};",
           "export const linksFor = s => s.links, runFor = s => s.run, runnersFor = s => s.run ? [s.run,...(s.others??[])] : [], visibleToPlayers = s=>!!s.public, setPlayerVisibility=async(s,v)=>{s.public=v;};",
           "export const availableAccessPoints = (b,u) => b===body && u===runner && reachable ? [{accessPoint:ap,netScene:net}] : [];",
           "export const jackOutReason = () => window.jackOutBlocked ? 'Wait for a turn with an available NET Action.' : ''; export const remainingActions = () => 2, netActionLabel=()=>\x27NET Actions · 2/3 remaining\x27, grantNetActions=async()=>{};",
@@ -36,7 +36,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
           "export const clearLinks = async (s,endRun) => { if (s.run && !endRun) throw Error('Active run'); s.run=null; s.others=[]; s.links=null; calls.push('unlink'); };",
           "export const endRunnerConnection=async()=>{};",
           "export const runCommand = async (s,a,b,p) => { calls.push(a); switch(a) {",
-          "case 'join': if(b!==body||(s.requireAP!==false ? p!==ap : p!==undefined)) throw Error('Wrong AP or body'); s.run={userId:runner.id,bodyUuid:body.uuid,avatarId:'avatar',watchers:[],opened:false}; break;",
+          "case 'join': if(b!==body||(s.requireAP!==false ? p!==ap : p!==undefined)) throw Error('Wrong AP or body'); s.run={userId:game.user.id,bodyUuid:body.uuid,avatarId:'avatar',watchers:[],opened:false}; break;",
           "case 'watch': s.run.watchers.push(game.user.id); break; case 'leaveWatch': s.run.watchers=[]; break;",
           "case 'backdoor': s.run.opened=true; break; case 'out': s.run=null; emitHook('updateScene',s); break; } };",
         ].join("\n"),
@@ -70,7 +70,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
       window.meat=scene("Lobby");
       window.net=scene("Host");
       window.body={id:"body",uuid:"Scene.Lobby.Token.body",parent:meat,actorId:"a",actorLink:true,
-        actor:{testUserPermission:u=>u===runner},object:{isOwner:true,isVisible:true,control(){calls.push("select:body");}}};
+        actor:{testUserPermission:u=>u===runner || u.isGM},object:{isOwner:true,isVisible:true,control(){calls.push("select:body");}}};
       window.ap={id:"ap",name:"Terminal"};
       meat.tokens.push(body,ap);
       net.tokens.push({id:"avatar",name:"Spider",object:{isOwner:true,isVisible:true,control(){calls.push("select:avatar");}}});
@@ -88,7 +88,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
         async render(){this._replaceHTML(await this._renderHTML(),this.element);this.rendered=true;document.body.append(this.element);return this;}
         bringToFront(){}
       }
-      window.foundry={utils:{getProperty:(doc,path)=>path.split(".").reduce((obj,key)=>obj?.[key],doc)},applications:{api:{ApplicationV2,DialogV2:{async wait(options){if(options.window.title==="Create NetArch"){
+      window.foundry={utils:{flattenObject:obj=>obj,getProperty:(doc,path)=>path.split(".").reduce((obj,key)=>obj?.[key],doc)},applications:{api:{ApplicationV2,DialogV2:{async wait(options){if(options.window.title==="Create NetArch"){
         const form=document.createElement("form");form.id="create-netarch";
         form.append(options.content);
         for(const choice of options.buttons){
@@ -226,6 +226,14 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
     await page.evaluate(()=>{game.user=gm;emitHook("canvasReady");});
     await office.getByLabel("Require AP").uncheck();
     await page.waitForFunction(()=>net.requireAP===false);
+    assert.equal(await rowButton("Jack In").isDisabled(),true);
+    await page.evaluate(()=>{canvas.tokens.controlled=[{document:body}];emitHook("controlToken",body);});
+    await office.getByLabel("Allow Jack In").uncheck();
+    assert.equal(await rowButton("Jack In").isDisabled(),true);
+    await office.getByLabel("Allow Jack In").check();
+    await rowButton("Jack In").click();
+    await page.waitForFunction(()=>net.run?.userId===gm.id);
+    await page.evaluate(()=>{net.run=null;canvas.scene=meat;canvas.tokens.controlled=[];});
     await page.evaluate(()=>{game.user=runner;reachable=false;emitHook("canvasReady");});
     await rowButton("Jack In").click();
     await page.waitForFunction(()=>net.run?.userId===runner.id);
@@ -287,7 +295,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
     assert.equal(await page.getByRole("button",{name:"Jack Out",exact:true}).isEnabled(),true);
     await page.evaluate(()=>{discovered=true;emitHook("updateToken",ap);});
     await click("View Body"); await rowButton("View Runner").click();
-    assert.equal(await page.evaluate(()=>calls.filter(c=>c==="join").length),2);
+    assert.equal(await page.evaluate(()=>calls.filter(c=>c==="join").length),3);
 
     await page.evaluate(()=>{game.user=solo;canvas.scene=meat;emitHook("canvasReady");});
     await page.evaluate(()=>{

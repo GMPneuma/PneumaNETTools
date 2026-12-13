@@ -24,6 +24,8 @@ Open **NETTools** from Token Controls or **Open NETTools** in the module setting
 | **Unlink** | Disconnects the NET map from meatspace and keeps the item and map. If runners are connected, the GM must confirm that they will be disconnected. |
 | **Delete** | After confirmation, disconnects runners and deletes the NetArch item and its NET scene. |
 
+For direct entry, enable **Allow Jack In** and turn off **Require AP**. Select the Netrunner's token on the linked meatspace scene, then click **Jack In** on that NetArch's dashboard card. Players and GMs can both use this route.
+
 ## Access Points and Scanner
 
 Choose **Place Access Point** in the NetArch editor, select a type, then click the linked physical map. Escape cancels placement. The marker starts hidden and linked. You can also drag a template from **Actors > NETTools > Access Points** and assign the NetArch in the AP editor.

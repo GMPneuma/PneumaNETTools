@@ -1,4 +1,5 @@
 import '../window-environment.mjs';
+import { isDeepStrictEqual } from "node:util";
 import { MODULE_ID } from "../../dist/scripts/netarch/constants.js";
 import { freshAP } from "../../dist/scripts/netarch/model.js";
 
@@ -67,7 +68,7 @@ export function environment() {
   };
   game.users.activeGM=gm;
   globalThis.CONFIG={RegionBehavior:{dataModels:{}}};
-  globalThis.foundry = { data:{regionBehaviors:{RegionBehaviorType:class{}}}, utils: { getProperty: getPath, randomID: () => "random-id", hasProperty: (object, path) => getPath(object, path) !== undefined, mergeObject: (a, b) => ({ ...a, ...b }) } };
+  globalThis.foundry = { data:{regionBehaviors:{RegionBehaviorType:class{}}}, utils: { getProperty: getPath, objectsEqual: isDeepStrictEqual, randomID: () => "random-id", hasProperty: (object, path) => getPath(object, path) !== undefined, mergeObject: (a, b) => ({ ...a, ...b }) } };
   globalThis.CONST = { REGION_VISIBILITY:{GAMEMASTER:1}, REGION_EVENTS:{TOKEN_ENTER:"tokenEnter",TOKEN_EXIT:"tokenExit",TOKEN_MOVE:"tokenMove",TOKEN_TURN_START:"tokenTurnStart",TOKEN_TURN_END:"tokenTurnEnd"}, DOCUMENT_OWNERSHIP_LEVELS: { OWNER: 3 }, TOKEN_DISPLAY_MODES: { OWNER_HOVER: 20, NONE: 0 } };
   const docs = new Map();
   globalThis.fromUuid = async (uuid) => docs.get(uuid) ?? null;

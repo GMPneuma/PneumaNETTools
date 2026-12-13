@@ -1,5 +1,5 @@
 export interface Audience { public: boolean; users: string[]; }
-export interface Discovery extends Audience { revealed: boolean; runners: string[]; runnerUsers?: Record<string, string[]>; }
+export interface Discovery extends Audience { revealed: boolean; runners: string[]; runnerUsers?: [string, string[]][] | Record<string, unknown>; }
 export interface Pulse { id: string; started: number; duration: number; count: number; loop: boolean; audience: Audience; }
 export interface APData { version: number; accessPoint: boolean; type: string; netarch: string; discovery: Discovery; pulse: Pulse | null; showName: boolean; }
 export interface APType { id: string; label: string; img: string; enabled: boolean; }

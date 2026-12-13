@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { environment, makeScene, makeToken } from "./helpers.mjs";
+import { applyChanges, environment, makeScene, makeToken, setPath } from "./helpers.mjs";
+import { entryOptions } from "../../dist/scripts/access.js";
+import { MODULE_ID } from "../../dist/scripts/netarch/constants.js";
 import { applyAPControls } from "../../dist/scripts/netarch/actions.js";
 import { apData, canSeePulse } from "../../dist/scripts/netarch/model.js";
 import { bulkControls, controlState, controlChange } from "../../dist/scripts/netarch/controls.js";
@@ -131,6 +133,54 @@ test("legacy private discoveries retain their first runner when adding another",
   await applyAPControls([ap], { reveal: "removeRunner" }, { runner: second });
   assert.deepEqual(apData(ap).discovery.users, ["player"]);
   assert.deepEqual(apData(ap).discovery.runners, [first.uuid]);
+});
+
+test("private reveal and removal update Jack In options after Foundry-style flag merges", async () => {
+  const { player, other } = environment();
+  const scene = makeScene(), net = makeScene("net");
+  scene.uuid = "Scene.scene";
+  scene.walls = [];
+  net.flags = { [MODULE_ID]: { links: { architectureUuid: "Item.arch", meatspaceSceneUuid: scene.uuid } } };
+  const ap = makeToken(scene, "ap", { elevation: 0 });
+  apData(ap).netarch = "Item.arch";
+  const first = makeToken(scene, "first", { ap: false, elevation: 0 });
+  const second = makeToken(scene, "second", { ap: false, elevation: 0, owners: ["other"] });
+  for (const runner of [first, second]) {
+    runner.actor.system = { roleInfo: { activeNetRole: "netrunner-role" } };
+    runner.actor.items.get("netrunner-role").system = { rank: 4 };
+    runner.actor.items.set("deck", { type: "cyberdeck", system: { equipped: "equipped" } });
+  }
+  scene.updateEmbeddedDocuments = async (_type, rows) => rows.map(row => {
+    const discovery = row[`flags.${MODULE_ID}.discovery`];
+    const patch = Object.fromEntries(Object.entries(discovery).reverse());
+    if (patch.runnerUsers && !Array.isArray(patch.runnerUsers)) {
+      patch.runnerUsers = {};
+      for (const [uuid, users] of Object.entries(discovery.runnerUsers)) setPath(patch.runnerUsers, uuid, users);
+    }
+    applyChanges(apData(ap).discovery, patch);
+    return ap;
+  });
+  assert.deepEqual(entryOptions(first, player), []);
+
+  await applyAPControls([ap], { reveal: "runner" }, { runner: first });
+  assert.equal(entryOptions(first, player)[0]?.netScene, net);
+  assert.deepEqual(entryOptions(second, other), []);
+
+  // A previous save can have expanded UUIDs into nested keys before reporting an error.
+  const legacy = {};
+  setPath(legacy, first.uuid, ["player"]);
+  apData(ap).discovery.runnerUsers = legacy;
+  await applyAPControls([ap], { reveal: "runner" }, { runner: second });
+  await applyAPControls([ap], { reveal: "removeRunner" }, { runner: first });
+  assert.deepEqual(entryOptions(first, player), []);
+  assert.equal(entryOptions(second, other)[0]?.netScene, net);
+
+  await applyAPControls([ap], { reveal: "all" });
+  assert.equal(entryOptions(first, player)[0]?.netScene, net);
+  assert.deepEqual(apData(ap).discovery.runnerUsers, []);
+  await applyAPControls([ap], { reveal: "hidden" });
+  assert.deepEqual(entryOptions(second, other), []);
+  assert.equal(ap.hidden, true);
 });
 
 test("AP names require the token option even if an obsolete world preference remains", () => {

@@ -286,6 +286,16 @@ function jackInActions(net: Scene, entries: EntryPoint[], destination=""): [Inte
   return [join,{label:"Jack In (Stealth)"+destination,icon:"fa-user-secret",reason,action:()=>enterArchitecture(reachable,true)}];
 }
 
+function appendJackIn(parent: HTMLElement, net: Scene, entries: EntryPoint[]) {
+  const [join, stealth] = jackInActions(net, entries);
+  const joinButton = button(parent,join.label,join.action,!!join.reason);
+  if (join.reason) joinButton.title = join.reason === NO_AP_SIGHT ? "A wall blocks the runner's line of sight to the access point." : join.reason;
+  if (!stealth) return [joinButton];
+  const stealthButton = button(parent,stealth.label,stealth.action,!!stealth.reason);
+  stealthButton.title = joinButton.title || "Costs 2 NET Actions and contests Watchers' Interface.";
+  return [joinButton,stealthButton];
+}
+
 export function accessPointInterface(point: TokenDocument, user: User) {
   const scene = point.parent;
   if (!scene) return [];
@@ -424,9 +434,9 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
     }
     if (hostUuid) {
       const meatspace = scenes.find(scene=>scene.uuid === hostUuid);
-      const connected = game.scenes?.some(net=>runFor(net)?.userId === user.id);
+      const connected = game.scenes?.some(net=>runnersFor(net).some(member=>member.userId === user.id));
       const bodies = meatspace && !connected ? bodiesOn(meatspace,user) : [];
-      const entries = bodies.flatMap(body=>entryOptions(body,user).map(entry=>({...entry,body})));
+      const entries = user.isGM ? [] : bodies.flatMap(body=>entryOptions(body,user).map(entry=>({...entry,body})));
       const nets = (game.scenes?.contents ?? []).filter(net=>linksFor(net)?.meatspaceSceneUuid === hostUuid &&
         (runFor(net)?.userId===user.id || architectureDiscovered(net,user)));
       const cards = nets.map(net=>{
@@ -469,7 +479,8 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
             admissionToggle("Allow spectators",()=>visibleToPlayers(net),value=>setPlayerVisibility(net,value)),
           ];
           for (const {label} of toggles) row.insertBefore(label,actions);
-          this.admissionControls.set(net,toggles.map(({sync})=>sync));
+          const syncAdmission = toggles.map(({sync})=>sync);
+          this.admissionControls.set(net,syncAdmission);
           button(actions,"Edit",async()=>{
             const item = await fromUuid(linksFor(net)!.architectureUuid);
             if (!(item instanceof Item)) throw Error("The linked architecture is unavailable.");
@@ -495,15 +506,19 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
             if (meatspace && (canvas?.scene ?? game.scenes?.viewed)?.id === net.id) await view(meatspace);
             await deleteNetArch(net,architectureUuid);
           });
+          if (!connected) {
+            let directButtons: HTMLButtonElement[] = [];
+            const syncDirectEntry = () => {
+              for (const control of directButtons) control.remove();
+              const directEntries = bodies.filter(body=>eligibleBody(body,user)).map(body=>({netScene:net,body}));
+              directButtons = requiresAccessPoint(net) ? [] : appendJackIn(actions,net,directEntries);
+            };
+            syncDirectEntry();
+            syncAdmission.push(syncDirectEntry);
+          }
         }
         if (!user.isGM && !connected) {
-          const [join, stealth] = jackInActions(net,entries.filter(entry=>entry.netScene.id === net.id));
-          const joinButton = button(actions,join.label,join.action,!!join.reason);
-          if (join.reason) joinButton.title = join.reason === NO_AP_SIGHT ? "A wall blocks the runner's line of sight to the access point." : join.reason;
-          if (stealth) {
-            const stealthButton = button(actions,stealth.label,stealth.action,!!stealth.reason);
-            stealthButton.title = joinButton.title || "Costs 2 NET Actions and contests Watchers' Interface.";
-          }
+          appendJackIn(actions,net,entries.filter(entry=>entry.netScene.id === net.id));
         }
         if (!user.isGM && (visible || run?.userId === user.id)) {
           const watch = button(actions,run?.userId === user.id ? "View Runner" : "View",()=>viewRun(net,user),!run || (net.id === here?.id && (run.userId === user.id || run.watchers.includes(user.id!))));
