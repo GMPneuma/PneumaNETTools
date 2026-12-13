@@ -914,12 +914,16 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await file.click({timeout:3000});
     assert.equal(await page.evaluate(()=>window.filePreview),"Payroll");
     await page.evaluate(()=>{
-      window.JournalEntryPage=class {
-        testUserPermission(user,level){return user.id==="runner" && level==="OBSERVER" && !window.noAccess;}
-        _onClickDocumentLink(){window.openedPages.push(this.uuid);}
-      };
       window.openedPages=[];
-      window.fromUuidSync=uuid=>Object.assign(new JournalEntryPage(),{uuid});
+      const pages=new Map();
+      class JournalSheet extends foundry.applications.api.ApplicationV2 {
+        async render(options){window.openedPages.push(options);}
+      }
+      const journal={pages,ownership:{default:0},sheet:new JournalSheet()};
+      for (const id of ["ledger","discovery"]) pages.set(id,{id,parent:journal,
+        testUserPermission(user,level){return user.id==="runner" && level==="OBSERVER" && !window.noAccess;}});
+      pages.contents=Array.from(pages.values());
+      game.journal=new Map([["records",journal]]);
       window.ui={notifications:{warn:message=>window.journalWarning=message}};
       run.session.files[0].journalPageUuid="JournalEntry.records.JournalEntryPage.ledger";
       run.session.discoveryPageUuid="JournalEntry.records.JournalEntryPage.discovery";
@@ -930,7 +934,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.deepEqual(await page.evaluate(()=>window.openedPages),[]);
     await file.click();
     await discovery.click();
-    assert.deepEqual(await page.evaluate(()=>window.openedPages),["JournalEntry.records.JournalEntryPage.ledger","JournalEntry.records.JournalEntryPage.discovery"]);
+    assert.deepEqual(await page.evaluate(()=>window.openedPages),[{force:true,pageId:"ledger"},{force:true,pageId:"discovery"}]);
     await page.evaluate(()=>{window.noAccess=true;});
     await file.click();
     assert.equal(await page.evaluate(()=>window.openedPages.length),2);

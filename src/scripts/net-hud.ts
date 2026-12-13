@@ -1,4 +1,5 @@
 import { physicalScene } from "./access.js";
+import { linkedPage } from "./journal-pages.js";
 import { getNetActionReadout, runFor, runActivity } from "./run.js";
 
 const shortcutId="pneuma-nettools";
@@ -193,13 +194,18 @@ function registerNetActionHud() {
         if (file.journalPageUuid) {
           const uuid=file.journalPageUuid;
           link.title="Open Journal Page — "+file.title;
-          link.onclick=async event=>{
+          link.onclick=async()=>{
             try {
-              const page=fromUuidSync(uuid);
-              if (!(page instanceof JournalEntryPage) || !game.user || !page.testUserPermission(game.user,"OBSERVER"))
+              const page=linkedPage(uuid);
+              if (!page?.id || !game.user || !page.testUserPermission(game.user,"OBSERVER"))
                 return void ui.notifications?.warn("The linked Journal Page is unavailable. Ask the GM to check its link and permissions.");
-              await page._onClickDocumentLink(event);
-            } catch {
+              const sheet=page.parent?.sheet;
+              if (!sheet) throw Error("No journal sheet is available.");
+              const options={force:true,pageId:page.id};
+              if (sheet instanceof foundry.applications.api.ApplicationV2) await sheet.render(options);
+              else await sheet.render(true,options);
+            } catch (error) {
+              console.error("NETTools failed to open the linked Journal Page",error);
               ui.notifications?.warn("Could not open the linked Journal Page.");
             }
           };

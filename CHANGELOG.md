@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3 - 2026-12-12
+
+- Fixed the File and Pathfinder discovery buttons beneath NET Actions. Clicking a button now opens the linked page directly in the journal sheet after checking the runner's Observer permission.
+
 ## 0.4.2 - 2026-12-12
 
 - Fixed Scanner private reveals so access points save correctly and appear as Jack In options for the intended players. Existing private discoveries are read when updating an access point.
