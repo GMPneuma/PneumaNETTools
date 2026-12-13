@@ -4,6 +4,7 @@
 
 - Fixed Scanner private reveals so access points save correctly and appear as Jack In options for the intended players. Existing private discoveries are read when updating an access point.
 - Added Jack In to the GM dashboard for NET Architectures with **Require AP** turned off.
+- Declared Foundry VTT 13 as the verified version in the module manifest.
 
 ## 0.4.1 - 2026-12-12
 
