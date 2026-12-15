@@ -1,12 +1,13 @@
+import { networkName } from "./network.js";
 import {brainMultiplier,gear} from "./deck-gear.js";
 import {offerDamage, type PendingDamage} from "./net-damage.js";
-import { nodeTurn, runnersFor, sessionUpdate } from "./run-party.js";
+import { nodeTurn, runnersFor, runnerBody, sessionUpdate } from "./run-party.js";
 import {controlGrant,saveControls,type NodeControl} from "./control-ownership.js";
 import { activeDefender, activeProgram, brainDamageReduction, runnerHpPath, changeProgram, installedPrograms, nativeNetRoll, nativeProgramClass, nativeRezDamage } from "./native-net.js";
 import { finishExchange, netActionContent, openExchange, type NetExchange } from "./net-exchange.js";
 import { passwordInfo } from "./obstacle.js";
 import { linksFor, meatspaceCombat, physicalScene } from "./access.js";
-import { readArchitecture } from "./architecture-model.js";
+import { builtLayout, readArchitecture } from "./architecture-model.js";
 import { objectCatalog } from "./architecture-catalog.js";
 import { netDefinitions } from "./reference-settings.js";
 import { stockMechanics, type Mechanics, type Outcome, type targets } from "./reference-mechanics.js";
@@ -135,6 +136,7 @@ export function enteredNetFloors(scene: Scene, runs = runnersFor(scene)) {
   const stored = get(scene,enteredFloorsPath);
   const floors = new Set<string>(Array.isArray(stored) ? stored : []);
   for (const run of runs) {
+    if (run.netOwner) continue;
     const avatar = scene.tokens.get(run.avatarId);
     if (avatar) for (const floor of visitedNetFloors(avatar)) floors.add(floor);
   }
@@ -146,6 +148,7 @@ export function revealedNetFloors(scene: Scene, runs = runnersFor(scene)) {
   const stored = get(scene,revealedFloorsPath);
   if (Array.isArray(stored)) for (const floor of stored) floors.add(floor);
   for (const run of runs) {
+    if (run.netOwner) continue;
     for (const floor of run.session?.scoutedFloors ?? []) floors.add(floor);
   }
   return floors;
@@ -159,11 +162,11 @@ export function netRevealUpdate(scene: Scene, floors: string[], entered = false)
   };
 }
 
-export function netObjectOnRevealedFloor(scene: Scene, token: TokenDocument, revealed: ReadonlySet<string>) {
+export function netObjectOnRevealedFloor(scene: Scene, token: TokenDocument, revealed: ReadonlySet<string> | "all") {
   const marker = tokenObject(token) ?? rootObject(token) ??
     (get(token,scope+"generatedIce") as FloorObject | undefined);
   if (!marker) return false;
-  if (revealed.has(marker.floorId)) return true;
+  if (revealed==="all" || revealed.has(marker.floorId)) return true;
   const occupied = tokenRoom(scene,token);
   return !!occupied && revealed.has(occupied.id);
 }
@@ -218,7 +221,7 @@ export async function revealPathfinder(scene:Scene,run:NetRun,command:Command) {
   const floors=levels===undefined ? pending.raw : pathfinderFloors(scene,origin,state,Infinity,await objectsFor(scene),levels);
   state.pendingScouts=state.pendingScouts!.filter(row=>row.key!==card.key);
   state.scoutedFloors=Array.from(new Set([...(state.scoutedFloors ?? []),...floors]));
-  await scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,floors)});
+  await scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,run.netOwner ? [] : floors)});
   await message.update({[scope+"pathfinder.resolved"]:floors.length});
 }
 
@@ -273,6 +276,8 @@ async function grantFileAccess(run:NetRun,uuid:string) {
 
 async function objectsFor(scene:Scene) {
   const uuid=linksFor(scene)?.architectureUuid;
+  const built=builtLayout(scene,uuid);
+  if (built) return built;
   const item=uuid && await fromUuid(uuid);
   if (!(item instanceof Item) || String(item.type)!=="netarch") throw Error("The linked architecture is unavailable.");
   return readArchitecture(item);
@@ -346,7 +351,7 @@ const evaluateOutcome = async (formula:string) => {
 
 type ResolvedTarget = {kind:TargetKind; name:string; dv?:number; actor?:Actor; program?:Item; id?:string; demon?:boolean; tokenUuid?:string; journalPageUuid?:string; stats?:Record<string,string|number>};
 
-function placedObject(floor:ReturnType<typeof readArchitecture>["floors"][number]|undefined,marker:FloorObject) {
+function placedObject(floor:Awaited<ReturnType<typeof objectsFor>>["floors"][number]|undefined,marker:FloorObject) {
   const object=floor?.objects.find(candidate=>candidate.id===marker.objectId) ?? (marker.slot===undefined ? undefined : floor?.objects[marker.slot]);
   if (!object) throw Error("Save and rebuild this architecture to identify this object.");
   return object;
@@ -372,7 +377,7 @@ function objectTarget(id:string,marker:FloorObject,draft:Awaited<ReturnType<type
 
 export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:Activity,turn:string, verify:()=>void, resolution?:{exchange:NetExchange;user:User;damage?:PendingDamage},rollInput?:NetRollOptions) {
   const state=foundry.utils.deepClone(run.session ?? freshState());
-  if (!mapFor(scene)) throw Error("Save the NetArch to rebuild its playable floors before using these actions.");
+  if (!mapFor(scene)) throw Error("Rebuild the NetSpace scene before using these actions.");
   const origin=avatarRoom(scene,run);
   const program=installedPrograms(actor).find(item=>item.id===activity.program);
   if (activity.program && !program) throw Error("Choose a program installed on the equipped deck.");
@@ -425,7 +430,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     } else if (token?.actor && token.id!==run.avatarId && !token.hidden &&
         tokenRoom(scene,token)?.id===origin?.id && origin) {
       const participant=runnersFor(scene).find(member=>member.avatarId===token.id);
-      const defender=participant ? physicalScene(scene)?.tokens.find(doc=>doc.uuid===participant.bodyUuid)?.actor : token.actor;
+      const defender=participant ? runnerBody(scene,participant,physicalScene(scene))?.actor : token.actor;
       if (!defender) throw Error("The defender’s body is unavailable.");
       const isIce=String(defender.type).toLowerCase()==="blackice" || String(defender.type)==="demon";
       const programTarget=activity.targetProgram && installedPrograms(defender).find(item=>item.id===activity.targetProgram);
@@ -437,7 +442,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     target={kind:"program",name:program.name,id:program.id!};
   } else {
     const kind=mechanics.targets.includes("self") ? "self" : "architecture";
-    target={kind,name:kind==="self" ? actor.name : scene.name};
+    target={kind,name:kind==="self" ? actor.name : networkName(scene)};
   }
   if (!mechanics.targets.includes(target.kind)) throw Error("Choose a valid target for this NET action.");
   if (activity.id==="virus" && !target.id && !activity.target) throw Error("Choose the Root on the runner's floor.");
@@ -576,7 +581,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       }
       return;
     }
-    const messages=[definition.name+(check===undefined ? "" : " "+check+(opposed===undefined ? "" : " vs "+opposed+(hit ? " (success)" : " (failed)")))];
+    const messages:string[]=[];
     let identifiedPage:string|undefined;
     const update:Record<string,unknown>={};
     const original:Record<string,unknown>={};
@@ -667,11 +672,11 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
           damageRolls.push(recorded);
           if (target.program && outcome.operation==="rezDamage") {
             const previous=Number(get(target.program,"system.rez.value"));
-            const wasRezzed=previous>programDamage;
+            const before=Math.max(0,previous-programDamage);
             programDamage+=amount;
             const remaining=Math.max(0,previous-programDamage);
-            if (wasRezzed && remaining===0) secondaryEffects.push(target.program.name+" derezzed.");
-            messages.push(target.program.name+" REZ "+previous+" → "+remaining+(remaining===0 ? " (derezzed)." : "."));
+            if (before>0) secondaryEffects.push(target.program.name+" lost "+(before-remaining)+" REZ.");
+            if (before>0 && remaining===0) secondaryEffects.push(target.program.name+" derezzed.");
             continue;
           }
           const path=outcome.operation==="brainDamage" ? runnerHpPath : "system.stats.rez.value";
@@ -679,13 +684,12 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
           if (target.actor && Number.isFinite(current)) {
             original[path]=get(target.actor,path);
             update[path]=Math.max(0,current-Math.max(0,amount-reduction)*(spec.multiplier ?? 1));
-            if (reduction>0) messages.push("Brain damage reduced by up to "+reduction+".");
+            secondaryEffects.push(target.name+" lost "+(current-Number(update[path]))+(brain ? " HP." : " REZ."));
           } else if (target.id && target.kind==="ice" && Number.isFinite(current)) {
             const left=Math.max(0,current-amount);
             (state.iceRez ??= {})[target.id]=left;
-            messages.push(target.name+" has "+left+" REZ remaining.");
+            secondaryEffects.push(target.name+" lost "+(current-left)+" REZ.");
           } else secondaryEffects.push("GM must apply "+spec.label+" to "+target.name+".");
-          if (target.actor && Number.isFinite(current)) messages.push(target.name+" "+(brain ? "HP" : "REZ")+" "+current+" → "+update[path]+".");
         } else if (["statModifier","actionModifier","restrictMovement","restrictExit","unsafeExit","ignite","destroyProgram","evadeICE","installVirus"].includes(outcome.operation)) {
           if (outcome.target!==target.kind) continue;
           const value=outcome.value ? (await roll(outcome.value,outcome.rollGroup)).total! : 0;
@@ -693,8 +697,10 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
           effects.push({outcome,value,time});
         }
       }
-      if (definition.effect) messages.push(definition.effect);
-      if (mechanics.notes && (mode==="gm" || mode==="interfaceResult" || isDevice)) messages.push(mechanics.notes);
+      // The catalog describes the rule. Resolved checks already report the actual effects.
+      const stock=stockMechanics.get(profileId);
+      if (definition.effect && (!rolling || definition.effect!==stock?.effect)) messages.push(definition.effect);
+      if (mechanics.notes && mechanics.notes!==stock?.mechanics.notes && (mode==="gm" || mode==="interfaceResult" || isDevice)) messages.push(mechanics.notes);
     }
     if (mechanics.usesPerRun !== undefined) state.used[limitsKey]=(state.used[limitsKey] ?? 0)+1;
     if (turn && mechanics.usesPerTurn !== undefined) state.turnUses[limitsKey]={turn,count:turnCount+1};
@@ -755,7 +761,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
         effectIds=created.map(effect=>effect.id!);
       }
       if (wallUpdates.length) await scene.updateEmbeddedDocuments("Wall",wallUpdates);
-      const save=()=>scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,revealedFloors)});
+      const save=()=>scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,run.netOwner ? [] : revealedFloors)});
       if (control && !isDevice) await saveControls(run.session?.nodeControls ?? [],state.nodeControls,save);
       else await save();
     } catch (error) {
@@ -797,9 +803,11 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       ui.notifications?.warn("Pathfinder succeeded, but the discovery page could not be shared. Check the NetArch Discovery Page setting.");
     });
     const breakdown=[attack?.breakdown,...outcomeRolls].filter(Boolean).join(" · ");
-    const content=netActionContent(definition.name,cardDetail,attack,[],damageRolls,breakdown);
+    const dvCheck=mode==="interfaceDV" && opposed!==undefined ? {dv:opposed,success:hit} : undefined;
+    const content=netActionContent(definition.name,cardDetail,attack,[],damageRolls,breakdown,dvCheck);
     await ChatMessage.create({content,speaker:ChatMessage.getSpeaker({actor}),
-      flags:{"pneuma-nettools":{space:"netspace",...(pathfinder ? {pathfinder} : {}),header:{title:definition.name,attackerName:actor.name,
+      flags:{"pneuma-nettools":{space:"netspace",...(pathfinder ? {pathfinder} : {}),header:{title:definition.name,action:definition.name,attackerName:actor.name,
+        ...(dvCheck ? {defenseLabel:"DV "+dvCheck.dv} : {}),
         ...(activity.target ? {defenderName:target.name,defender:scene.tokens.get(activity.target)?.uuid} : {})}}}
     }).catch(error=>console.error(error));
   })};

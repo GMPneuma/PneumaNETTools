@@ -2,8 +2,9 @@ import { entranceSides, resolveBackground, type EntranceSide, type SceneBackgrou
 import { objectCatalog, type CatalogEntry } from "./architecture-catalog.js";
 
 const layoutPath = "flags.pneuma-nettools.architecture";
-export const inPlaceArchitectureUpdate = "pneumaNetArchitectureInPlace";
 const branches = "abcdefgh";
+
+import type { Network } from "./network.js";
 
 interface NativeRow {
   index: number;
@@ -35,6 +36,8 @@ export interface ArchFloor {
 
 export interface DemonPlacement {actorUuid:string; floorId:string}
 export interface ArchDraft {
+  network:Network;
+  ownerActorIds: string[];
   demons: DemonPlacement[];
   name: string;
   img: Item["img"];
@@ -46,6 +49,40 @@ export interface ArchDraft {
   floors: ArchFloor[];
   rootId: string | null;
   revision: string;
+}
+
+// Scene tokens and their action targets must describe the same build. Keep native
+// rows and private descriptions off the scene, and leave network branding live.
+export function buildLayout(source:string,draft:ArchDraft) {
+  const {background:bg,rootArt,gridColor,entranceSide,ownerActorIds,rootId}=draft;
+  const addresses=new Map(draft.floors.map(f=>[f.id,address(f.depth,f.branch)]));
+  const settings=JSON.stringify([bg?.src,bg?.id,bg?.entranceSide,bg?.gridColor,bg?.floorColor,bg?.edgeMargin,
+    rootArt || null,gridColor,entranceSide ?? "left",draft.demons.map(d=>[d.actorUuid,addresses.get(d.floorId)])]);
+  const floors=draft.floors.map(({id,parentId,depth,branch,objects})=>({
+    id,parentId,depth,branch,objects:objects.map(({id,kind,dv,blackice,properties})=>({
+      id,kind,dv,blackice,properties:{...properties}
+    }))
+  }));
+  return {source,settings,ownerActorIds:[...ownerActorIds],rootId,floors};
+}
+
+type BuiltLayout=ReturnType<typeof buildLayout>;
+export function builtLayout(scene:Scene,source:string|undefined) {
+  const layout=foundry.utils.getProperty(scene,"flags.pneuma-nettools.builtLayout") as BuiltLayout|undefined;
+  return layout && layout.source===source ? layout : undefined;
+}
+
+// Native imports have temporary IDs until first saved. Compare addresses and slots.
+function layoutKey(layout:BuiltLayout) {
+  const addresses=new Map(layout.floors.map(f=>[f.id,address(f.depth,f.branch)]));
+  return JSON.stringify([layout.settings,layout.ownerActorIds,layout.rootId && addresses.get(layout.rootId),
+    layout.floors.map(f=>[addresses.get(f.id),f.parentId && addresses.get(f.parentId),
+      f.objects.map(o=>[o.kind,o.dv,o.blackice,Object.entries(o.properties).sort()])])]);
+}
+
+export function needsRebuild(scene:Scene,item:Item,draft=readArchitecture(item)) {
+  const built=builtLayout(scene,item.uuid);
+  return !built || layoutKey(built)!==layoutKey(buildLayout(item.uuid,draft));
 }
 
 export function newFloorObject(entry: CatalogEntry): FloorObject {
@@ -67,6 +104,8 @@ interface SavedFloor extends Omit<ArchFloor, "objects"> {
   slots: SavedSlot[];
 }
 interface Layout {
+  network?:Network;
+  ownerActorIds?: string[];
   demons?: DemonPlacement[];
   background?: SceneBackground;
   rootArt?: string;
@@ -238,7 +277,9 @@ export function readArchitecture(item: Item): ArchDraft {
       floor.parentId = inferParent(floor, floors);
   }
   if (!floors.length) floors.push({ id: freshId(), parentId: null, depth: 1, branch: "a", objects: [] });
-  const draft: ArchDraft = { demons:structuredClone(layout?.demons ?? []), entranceSide: entranceSides.find(side=>side===layout?.entranceSide) ?? "left", name:item.name, img:item.img, originalItem:{name:item.name,img:item.img}, ...(layout?.background ? {background:resolveBackground(layout.background)} : {}), ...(typeof layout?.rootArt === "string" ? {rootArt:layout.rootArt} : {}), ...(layout?.gridColor ? {gridColor:layout.gridColor} : {}), floors, rootId: layout?.rootId ?? null, revision };
+  const draft: ArchDraft = { ownerActorIds:[...new Set(layout?.ownerActorIds ?? [])],
+    network:{publicName:"",logo:"",welcome:"",playlistId:"",keepPlaying:true,...layout?.network},
+    demons:structuredClone(layout?.demons ?? []), entranceSide: entranceSides.find(side=>side===layout?.entranceSide) ?? "left", name:item.name, img:item.img, originalItem:{name:item.name,img:item.img}, ...(layout?.background ? {background:resolveBackground(layout.background)} : {}), ...(typeof layout?.rootArt === "string" ? {rootArt:layout.rootArt} : {}), ...(layout?.gridColor ? {gridColor:layout.gridColor} : {}), floors, rootId: layout?.rootId ?? null, revision };
   normalizeRoot(draft);
   return draft;
 }
@@ -392,7 +433,7 @@ export function canEditArchitecture(item: Item): boolean {
 }
 
 const saving = new WeakSet<Item>();
-export async function saveArchitecture(item: Item, draft: ArchDraft, {inPlace = false} = {}): Promise<ArchDraft> {
+export async function saveArchitecture(item: Item, draft: ArchDraft): Promise<ArchDraft> {
   if (!canEditArchitecture(item)) fail("You need edit permission on an unlocked NET Architecture item.");
   if (saving.has(item)) fail("A save is already in progress for this item.");
   const identity: Partial<Pick<Item, "name" | "img">> = {};
@@ -467,22 +508,18 @@ export async function saveArchitecture(item: Item, draft: ArchDraft, {inPlace = 
   });
   const background = draft.background && resolveBackground(draft.background);
   const layout: Layout = { version: 2, entranceSide:draft.entranceSide ?? null, rootId: draft.rootId, floors,
+    network:{...draft.network,publicName:draft.network.publicName.trim()},
     demons:structuredClone(draft.demons),
+    ownerActorIds:[...new Set(draft.ownerActorIds)],
     ...(draft.rootArt !== undefined ? {rootArt:draft.rootArt} : {}),
     gridColor:draft.gridColor ?? null,
     ...(background ? {background:{...background,entranceSide:background.entranceSide ?? null,
       gridColor:background.gridColor ?? null,floorColor:background.floorColor ?? null,edgeMargin:background.edgeMargin ?? null}} : {}) };
   saving.add(item);
   try {
-    const rebuildRevision = inPlace ? undefined : freshId();
-    const options = inPlace ? {[inPlaceArchitectureUpdate]:true,render:true} : undefined;
-    const updated = await item.update({ ...identity, "system.floors": rows, [layoutPath]: layout,
-      ...(rebuildRevision ? {"flags.pneuma-nettools.rebuildRevision": rebuildRevision} : {}) } as Record<
-      string,
-      unknown
-    >,options);
-    if (!updated && ((!inPlace && foundry.utils.getProperty(item, "flags.pneuma-nettools.rebuildRevision") !== rebuildRevision) ||
-        snapshot(item).revision !== JSON.stringify([rows, layout])))
+    const updated = await item.update({ ...identity, "system.floors": rows, [layoutPath]: layout } as Record<string, unknown>);
+    if (!updated && (snapshot(item).revision !== JSON.stringify([rows, layout]) ||
+        ("name" in identity && item.name !== identity.name) || ("img" in identity && item.img !== identity.img)))
       fail("Foundry did not save this architecture.");
     return readArchitecture(item);
   } finally {

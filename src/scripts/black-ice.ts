@@ -10,9 +10,8 @@ import { planNetEffects } from "./net-effects.js";
 import type {Outcome} from "./reference-mechanics.js";
 import { avatarRoom, roomBounds, tokenRoom } from "./net-session.js";
 import { MODULE_ID, onGMQueue, sceneResources } from "./run-channel.js";
-import { memberOf, runnersFor, type NetRun } from "./run-party.js";
+import { memberOf, runnersFor, runnerBody as resolveBody, type NetRun } from "./run-party.js";
 import { breakNetStealth, isStealthed, netBonus, netWatchers, postStealthCheck } from "./net-stealth.js";
-import { confirmAction } from "./confirmation.js";
 import { customIceProfile } from "./architecture-catalog.js";
 import {defaultIceProfile, iceChecks, iceFireLevels, nativeIceClass, stockIceProfiles, type IceAttackProfile, type IceCheck, type IceEffect} from "./ice-attack-profile.js";
 
@@ -35,7 +34,7 @@ const get=(doc:object,path:string)=>foundry.utils.getProperty(doc,path);
 type Engagement={runId:string;combatId:string;rowId:string;lastRound?:number;pending?:NetExchange;slideFloor?:string;
   originalScale?:{x:number;y:number};seenBeforeAmbush?:boolean;openingAmbush?:boolean};
 const engagement=(token:TokenDocument)=>get(token,engagementPath) as Engagement|undefined;
-const runnerBody=(scene:Scene,run:NetRun)=>physicalScene(scene)?.tokens.find(doc=>doc.uuid===run.bodyUuid);
+const runnerBody=(scene:Scene,run:NetRun)=>resolveBody(scene,run,physicalScene(scene));
 const iceName=(token:TokenDocument)=>String(get(token,scope+"generatedIce.kind") ?? token.actor?.name ?? token.name)
   .toLowerCase().replace(/^ice-/,"").trim().replace(/\.+$/,"");
 const isICE=(token:TokenDocument)=>String(token.actor?.type).toLowerCase()==="blackice" && (!!get(token,scope+"generatedIce")||!!deployedBy(token));
@@ -91,14 +90,16 @@ async function iceDamageSpec(profile:IceAttackProfile,actor:Actor,program?:Item)
 async function damageProgram(ice:TokenDocument,actor:Actor,program:Item,amount:number) {
   const token=programToken(ice,program);
   if (token?.actor) {
-    const rez=Math.max(0,stat(token.actor,"rez")-amount);
+    const previous=stat(token.actor,"rez");
+    const rez=Math.max(0,previous-amount);
     await program.update({"system.rez.value":rez} as Record<string,unknown>);
     await token.actor.update({"system.stats.rez.value":rez} as Record<string,unknown>);
     if (!rez && activeProgram(program)) await changeProgram(actor,program,false);
-    return rez;
+    return {previous,rez};
   }
+  const previous=Number(get(program,"system.rez.value"));
   await nativeRezDamage(actor,program,amount);
-  return Number(get(program,"system.rez.value"));
+  return {previous,rez:Number(get(program,"system.rez.value"))};
 }
 
 export async function applyProgramEffect(actor:Actor,effect:Extract<IceEffect,{kind:"program"}>,program?:Item) {
@@ -174,7 +175,8 @@ async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"comb
     const {reduction}=damage.specs[0]!;
     damageRolls.push(recorded);
     if (program) {
-      const rez=await damageProgram(ice,actor,program,amount);
+      const {previous,rez}=await damageProgram(ice,actor,program,amount);
+      if (Number.isFinite(previous-rez)) details.push(program.name+" lost "+(previous-rez)+" REZ.");
       if (rez===0) {
         if (profile.destroyAtZero) {
           await destroyInstalledProgram(actor,program);
@@ -188,6 +190,7 @@ async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"comb
       const applied=Math.max(0,amount-reduction)*(damage.specs[0]!.multiplier ?? 1);
       if (typeof hp==="number" && Number.isFinite(hp)) {
         await actor.update({[runnerHpPath]:Math.max(0,hp-applied)} as Record<string,unknown>);
+        details.push(actor.name+" lost "+Math.min(hp,applied)+" HP.");
       } else details.push("HP unavailable. GM must apply "+applied+" brain damage.");
     }
   }
@@ -256,7 +259,7 @@ async function combatFor(scene:Scene,run:NetRun) {
     });
     const missing=bodies.filter(({row})=>!row);
     if (combat.started && missing.length) throw Error("Add the connected runners' meatspace bodies to the encounter first.");
-    if (missing.length) added=await combat.createEmbeddedDocuments("Combatant",missing.map(({body,member})=>({tokenId:body.id,sceneId:physical.id,
+    if (missing.length) added=await combat.createEmbeddedDocuments("Combatant",missing.map(({body,member})=>({tokenId:body.id,sceneId:member.resident ? scene.id : physical.id,
       actorId:body.actorId,flags:{[MODULE_ID]:{iceRunner:member.id,initiativeUser:member.userId}}})));
     if (added.length!==missing.length) throw Error("The NET runners could not enter initiative.");
     const rows=new Map(bodies.flatMap(({member,row})=>{
@@ -302,8 +305,13 @@ function hasEligibleTarget(ice:TokenDocument,actor?:Actor|null) {
   return attackProfile(ice).target!=="program" || !!actor && targetablePrograms(ice,actor).length>0;
 }
 
-function waitingIce(scene:Scene,floorId:string,actor?:Actor|null,passedIds:readonly string[]=[]) {
-  return scene.tokens.find(ice=>isLive(ice) && !deployedBy(ice) && !engagement(ice) && tokenRoom(scene,ice)?.id===floorId &&
+function canAmbush(ice:TokenDocument,run:NetRun) {
+  const source=deployedBy(ice);
+  return source ? !!run.netOwner && !source.run.netOwner : !run.netOwner;
+}
+
+function waitingIce(scene:Scene,run:NetRun,floorId:string,actor?:Actor|null,passedIds:readonly string[]=[]) {
+  return scene.tokens.find(ice=>isLive(ice) && canAmbush(ice,run) && !engagement(ice) && tokenRoom(scene,ice)?.id===floorId &&
     !passedIds.includes(ice.id!) && hasEligibleTarget(ice,actor));
 }
 
@@ -314,7 +322,7 @@ export function iceFloorMovementPending(scene:Scene,run:NetRun,floorId?:string) 
   if (!avatar || !floorId || get(avatar,checkedFloorPath)===floorId) return false;
   // A second drag can start before the active GM has created the exchange card.
   const passed=get(avatar,stealthPassedPath) as {floorId:string;ids:string[]}|undefined;
-  return !!waitingIce(scene,floorId,runnerBody(scene,run)?.actor,isStealthed(scene,run) && passed?.floorId===floorId ? passed.ids : []);
+  return !!waitingIce(scene,run,floorId,runnerBody(scene,run)?.actor,isStealthed(scene,run) && passed?.floorId===floorId ? passed.ids : []);
 }
 export async function slidePastIce(ice:TokenDocument,floorId:string) {
   await ice.update({[engagementPath+".slideFloor"]:floorId});
@@ -324,7 +332,7 @@ export async function unsafeIceExit(scene:Scene,run:NetRun,source?:TokenDocument
   const avatar=scene.tokens.get(run.avatarId);
   if (!avatar) return false;
   if (get(avatar,exitPath+".pending")) return true;
-  const ids=scene.tokens.filter(ice=>ice!==source && isLive(ice) &&
+  const ids=scene.tokens.filter(ice=>ice!==source && isLive(ice) && (!run.netOwner || !!deployedBy(ice)) &&
     (get(ice,scope+"iceSeen") as string[]|undefined)?.includes(run.id)===true).map(ice=>ice.id!);
   await avatar.update({[exitPath]:{remaining:ids}});
   return nextExitHit(scene,run);
@@ -465,30 +473,73 @@ export async function beginRegularNetInitiative(scene:Scene,run:NetRun,avatar:To
   await startIceEncounter(combat);
 }
 
-const initiativePrompts=new WeakSet<Combat>();
+const initiativePrompts=new WeakMap<Combat,Set<string>>();
+const rollingInitiative=new WeakSet<Combat>();
 function initiativeScene(combat:Combat) {
   const pending=get(combat,initiativePath);
   const id=typeof pending==="string" ? pending : get(combat,scope+"iceEncounter");
   return typeof id==="string" ? game.scenes?.get(id) : undefined;
 }
 
-async function promptIceInitiative(combat:Combat) {
-  if (combat.started || !get(combat,initiativePath) || initiativePrompts.has(combat)) return;
+function pendingInitiative(combat:Combat,runId:string) {
+  if (combat.started || !get(combat,initiativePath)) return [];
   const scene=initiativeScene(combat);
-  const rows=()=> {
-    const owned=scene && runnersFor(scene).filter(run=>run.combatId===combat.id && run.userId===game.user?.id);
-    return combat.combatants.filter(row=>row.isOwner && row.initiative==null && owned?.some(run=>run.combatantId===row.id)===true);
-  };
-  if (!rows().length) return;
-  initiativePrompts.add(combat);
-  try {
-    if (!await confirmAction("Roll Initiative","<p>Roll initiative to start the NET encounter.</p>","Roll Initiative")) return;
-    if (combat.started || !get(combat,initiativePath) || game.combats?.get(combat.id!)!==combat) return;
-    const pending=rows();
-    if (pending.length) await rollNetInitiative(combat,pending);
-  } catch (error) {
-    ui.notifications?.error(error instanceof Error ? error.message : String(error));
+  if (!scene) return [];
+  const owned=runnersFor(scene).filter(run=>run.id===runId && run.combatId===combat.id && run.userId===game.user?.id);
+  return combat.combatants.filter(row=>row.isOwner && row.initiative==null && owned.some(run=>run.combatantId===row.id));
+}
+
+async function promptIceInitiative(combat:Combat) {
+  const userId=game.user?.id;
+  if (!userId || !combat.id || combat.started) return;
+  const scene=initiativeScene(combat);
+  if (!scene) return;
+  const prompted=initiativePrompts.get(combat) ?? new Set<string>();
+  initiativePrompts.set(combat,prompted);
+  for (const run of runnersFor(scene)) {
+    if (prompted.has(run.id) || !pendingInitiative(combat,run.id).length) continue;
+    if (game.messages?.some(message=>message.author?.id===userId &&
+      get(message,scope+"initiativeRequest")===combat.id && get(message,scope+"initiativeRun")===run.id)) continue;
+    prompted.add(run.id);
+    try {
+      await ChatMessage.create({
+        whisper:[userId],
+        content:'<div class="pnt-initiative-request"><p>NET Encounter</p><button type="button" disabled>Roll Initiative</button></div>',
+        flags:{[MODULE_ID]:{initiativeRequest:combat.id,initiativeRun:run.id}}
+      });
+    } catch (error) {
+      ui.notifications?.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      prompted.delete(run.id);
+    }
   }
+}
+
+function bindInitiativeCard(message:ChatMessage,html:HTMLElement) {
+  const id=get(message,scope+"initiativeRequest");
+  if (typeof id!=="string" || message.author?.id!==game.user?.id || message.isContentVisible===false) return;
+  const button=html.querySelector<HTMLButtonElement>(".pnt-initiative-request button");
+  if (!button) return;
+  const runId=get(message,scope+"initiativeRun");
+  const currentRows=(combat:Combat)=>typeof runId==="string" ? pendingInitiative(combat,runId) : [];
+  const refresh=()=>{
+    const combat=game.combats?.get(id);
+    const pending=combat && currentRows(combat).length;
+    button.disabled=!combat || !pending || rollingInitiative.has(combat);
+    button.textContent=pending ? "Roll Initiative" : "Initiative closed";
+  };
+  refresh();
+  button.onclick=async()=>{
+    const combat=game.combats?.get(id);
+    if (!combat || rollingInitiative.has(combat)) return refresh();
+    const rows=currentRows(combat);
+    if (!rows.length) return refresh();
+    rollingInitiative.add(combat);
+    button.disabled=true;
+    try {await rollNetInitiative(combat,rows);}
+    catch (error) {ui.notifications?.error(error instanceof Error ? error.message : String(error));}
+    finally {rollingInitiative.delete(combat);refresh();}
+  };
 }
 
 async function startIceEncounter(combat:Combat) {
@@ -504,7 +555,7 @@ async function startIceEncounter(combat:Combat) {
   await playIceTurn(combat);
 }
 
-export async function resumeIceInitiative(scene:Scene,run:NetRun) {
+export async function resumeIceInitiative(scene:Scene,run:Pick<NetRun,"id">) {
   const current=runnersFor(scene).find(member=>member.id===run.id);
   const combat=current?.combatId ? game.combats?.get(current.combatId) : undefined;
   if (combat) await startIceEncounter(combat);
@@ -534,7 +585,7 @@ export async function enterIceFloor(avatar:TokenDocument, recheck=false, stageAm
     if (get(avatar,stealthCheckPath)) return;
     const passed=get(avatar,stealthPassedPath) as {floorId:string;ids:string[]}|undefined;
     if (passed && passed.floorId!==floor.id) await avatar.update({[scope+"-=iceStealthPassed"]:null});
-    const waiting=waitingIce(scene,floor.id,body?.actor,passed?.floorId===floor.id ? passed.ids : []);
+    const waiting=waitingIce(scene,run,floor.id,body?.actor,passed?.floorId===floor.id ? passed.ids : []);
     if (waiting) return openIceStealth(scene,run,avatar,waiting);
     if (body?.actor) for (const watcher of netWatchers(scene,body).filter(({token})=>tokenRoom(scene,token)?.id===floor.id)) {
       const check=await netCheck([{label:"Interface",value:interfaceRank(body.actor)},{label:"Cloak bonus",value:netBonus(body.actor,"cloak")},
@@ -554,10 +605,10 @@ export async function enterIceFloor(avatar:TokenDocument, recheck=false, stageAm
     if (!isICE(ice)) continue;
     if (pursuingIce(ice,run)) {
       const slide=engagement(ice)?.slideFloor;
-      if (slide && slide!==floor.id) await releaseIce(ice);
+      if ((run.netOwner && !deployedBy(ice)) || (slide && slide!==floor.id)) await releaseIce(ice);
       else if (isLive(ice)) await chase(scene,ice,run);
       else await releaseIce(ice);
-    } else if (isLive(ice) && !deployedBy(ice) && !engagement(ice) && tokenRoom(scene,ice)?.id===floor.id && hasEligibleTarget(ice,body?.actor)) {
+    } else if (isLive(ice) && canAmbush(ice,run) && !engagement(ice) && tokenRoom(scene,ice)?.id===floor.id && hasEligibleTarget(ice,body?.actor)) {
       const data=await enlistIce(scene,run,ice);
       const combat=game.combats?.get(data.combatId);
       try {
@@ -731,7 +782,7 @@ async function playIceTurn(combat:Combat) {
   if (!marker) return;
   const scene=game.scenes?.get(marker.sceneId);
   const run=scene && data && runnersFor(scene).find(member=>member.id===data.runId);
-  if (!scene || !ice || !data || !run || !isLive(ice)) {
+  if (!scene || !ice || !data || !run || !isLive(ice) || (run.netOwner && !deployedBy(ice))) {
     if (ice && data) await releaseIce(ice);
     else await combat.deleteEmbeddedDocuments("Combatant",[row.id]);
     return;
@@ -755,6 +806,7 @@ async function playIceTurn(combat:Combat) {
 }
 
 export function registerBlackICE() {
+  Hooks.on("renderChatMessageHTML",bindInitiativeCard);
   const actions=CONFIG.Token.movement.actions;
   // Keep Region teleport semantics and give the token a visual glide between its committed positions.
   actions[pursuitAction]={...actions.displace!,getAnimationOptions:()=>
@@ -762,13 +814,18 @@ export function registerBlackICE() {
   Hooks.once("ready",()=>{
     for (const combat of game.combats ?? []) void promptIceInitiative(combat);
   });
+  Hooks.on("updateScene",scene=>{
+    for (const combat of game.combats ?? []) {
+      if (!combat.started && get(combat,initiativePath)===scene.id) void promptIceInitiative(combat);
+    }
+  });
   Hooks.on("updateCombatant",(row,changes)=>{
     if (!game.user?.isActiveGM || !row.parent || changes.initiative==null || !get(row.parent,initiativePath)) return;
     const combat=row.parent;
     void onGMQueue(()=>startIceEncounter(combat),[combat.uuid ?? 'Combat.'+combat.id]).catch(console.error);
   });
   Hooks.on("updateToken",(token,changes)=>{
-    if (!game.user?.isActiveGM || !get(token,scope+"runId") ||
+    if (!game.user?.isActiveGM || !(get(token,scope+"runId") || token.parent && runnersFor(token.parent).some(r=>r.resident && r.avatarId===token.id)) ||
         changes.x===undefined && changes.y===undefined && changes.elevation===undefined) return;
     void onGMQueue(()=>enterIceFloor(token),token.parent ? sceneResources(token.parent) : undefined).catch(console.error);
   });

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerNetFloorDisplay, registerNetObjectDetection } from "../dist/scripts/net-floor-display.js";
 import { onGMQueue } from "../dist/scripts/run-channel.js";
+import { netTokenVisibility } from "../dist/scripts/net-view.js";
+import { spectatorSight } from "../dist/scripts/run-party.js";
 
 class Container {
   children=[];
@@ -41,7 +43,7 @@ class DetectionMode {
   _canDetect(){return true;}
 }
 
-test("floor entry shares NetObjects and arrows, while Pathfinder shares only NetObjects",async()=>{
+test("players, spectators and GM preview share exploration and Pathfinder while GM overview sees all",async()=>{
   globalThis.PIXI={Container,Graphics,Text,Filter:class {}};
   globalThis.foundry={
     utils:{getProperty:(doc,path)=>path.split(".").reduce((parent,key)=>parent?.[key],doc)},
@@ -201,10 +203,21 @@ test("floor entry shares NetObjects and arrows, while Pathfinder shares only Net
   assert.equal(detects({...avatar,id:"unrelated"}),false);
   game.user={id:"other-runner"};
   assert.equal(detects(otherAvatar),true);
+  hooks.updateScene(scene,{["flags."+ns+".run.revealedFloors"]:["second"]});
+  await Promise.resolve();
+  assert.deepEqual(labels(),[["FLOOR\n1A",1],["FLOOR\n2A",0.82]]);
   game.user={id:"spectator"};
   assert.equal(detects(otherAvatar),true);
+  hooks.updateScene(scene,{["flags."+ns+".run.watchers"]:["spectator"]});
+  await Promise.resolve();
+  assert.deepEqual(labels(),[["FLOOR\n1A",0.82],["FLOOR\n2A",0.82]]);
+  assert.equal(netTokenVisibility(branchWisp),true);
+  assert.equal(netTokenVisibility({...netObject,hidden:true}),false);
+  assert.equal(netTokenVisibility(wisp("root","terminal",600)),false);
+  assert.equal(netTokenVisibility(avatar),true);
   game.user={id:"unregistered"};
   assert.equal(detects(otherAvatar),false);
+  assert.equal(netTokenVisibility(branchWisp),false);
 
   // Foundry delivers the same positional updates to the active GM.
   game.user={id:"gm",isGM:true,isActiveGM:true};
@@ -214,7 +227,7 @@ test("floor entry shares NetObjects and arrows, while Pathfinder shares only Net
   await onGMQueue(async()=>{});
   assert.deepEqual(avatar.flags[ns].visitedFloors,["entry","second","terminal"]);
   assert.deepEqual(scene.flags[ns].run.enteredFloors,["entry","second","terminal"]);
-  assert.equal(detects(avatar,branchWisp),false);
+  assert.equal(detects(avatar,branchWisp),true);
 
   game.user={id:"runner",isActiveGM:false};
   assert.equal(detects(avatar,lobbyWisp),true);
@@ -253,12 +266,12 @@ test("floor entry shares NetObjects and arrows, while Pathfinder shares only Net
   game.user={id:"spectator"};
   hooks.canvasReady();
   await Promise.resolve();
-  assert.deepEqual(labels(),[]);
+  assert.equal(labels().length,3);
   assert.deepEqual(markers(),[[200,150,0],[500,150,0]]);
   game.user={id:"other-runner"};
   hooks.canvasReady();
   await Promise.resolve();
-  assert.deepEqual(labels(),[["FLOOR\n1A",1]]);
+  assert.deepEqual(labels(),[["FLOOR\n1A",1],["FLOOR\n2A",0.82],["FLOOR\n3A / ROOT",0.82]]);
   scene.flags[ns].run.members=[other];
   game.user={id:"runner"};
   hooks.updateScene(scene,{["flags."+ns+".run.members"]:[other]});
@@ -269,4 +282,69 @@ test("floor entry shares NetObjects and arrows, while Pathfinder shares only Net
   await Promise.resolve();
   assert.equal(detects(otherAvatar),true);
   assert.deepEqual(markers(),[[200,150,0],[500,150,0]]);
+
+  // The owner knows the layout before anyone jacks in, without scouting for intruders.
+  delete scene.flags[ns].run;
+  game.user={id:"gm",isGM:true,isActiveGM:true};
+  const owner={...avatar,id:"guard",actorId:"world-guard",flags:{},detectionModes:[],_source:{...avatar._source,x:600}};
+  scene.tokens.set(owner.id,owner);
+  scene.flags[ns].ownerActorIds=[owner.actorId];
+  hooks.updateScene(scene,{["flags."+ns+".ownerActorIds"]:[owner.actorId]});
+  await Promise.resolve();
+  assert.deepEqual(labels(),[["FLOOR\n1A",0.82],["FLOOR\n2A",0.82],["FLOOR\n3A / ROOT",1]]);
+  assert.equal(markers().length,2);
+  assert.equal(detects(owner,branchWisp),true);
+  assert.equal(owner.detectionModes[0].id,mode.id);
+  scene.flags[ns].run={members:[other,{id:"resident",netOwner:true,userId:"gm",avatarId:owner.id}],watchers:[],grants:[]};
+  scene.flags[ns].run.watchers.push("viewer");
+  otherAvatar.sight=owner.sight={enabled:true};
+  assert.equal(spectatorSight(owner,{id:"viewer"}),false);
+  assert.equal(spectatorSight(otherAvatar,{id:"viewer"}),true);
+  assert.equal(spectatorSight(owner,{id:"gm",isGM:true}),undefined);
+  owner._source.x=300;
+  hooks.updateToken(owner,{x:300});
+  await Promise.resolve();
+  assert.equal(labels()[1][1],1);
+  assert.equal(scene.flags[ns].run.enteredFloors,undefined);
+  const selection=new TokenPlaceable(otherAvatar);
+  canvas.tokens={controlled:[selection]};
+  hooks.controlToken(selection,true);
+  await Promise.resolve();
+  assert.deepEqual(labels(),[["FLOOR\n1A",1]]);
+  assert.equal(unrevealedMesh.renderable,false);
+  assert.equal(netTokenVisibility(branchWisp),false);
+  assert.equal(netTokenVisibility(owner),false);
+  assert.equal(detects(owner,branchWisp),false);
+  assert.equal(detects(otherAvatar,lobbyWisp),true);
+  canvas.tokens.controlled=[];
+  hooks.controlToken(selection,false);
+  await Promise.resolve();
+  assert.equal(labels().length,3);
+  assert.equal(unrevealedMesh.renderable,true);
+  assert.equal(netTokenVisibility(branchWisp),true);
+  const remote={...avatar,id:"remote",actorId:"remote-owner",_source:{...avatar._source,x:600},flags:{[ns]:{runId:"remote-run"}}};
+  scene.tokens.set(remote.id,remote);
+  scene.flags[ns].run.members.push({id:"remote-run",avatarId:remote.id,userId:"remote-user",netOwner:true,resident:false});
+  hooks.moveToken(remote);
+  await onGMQueue(async()=>{});
+  assert.equal(scene.flags[ns].run.enteredFloors,undefined);
+  game.user={id:"remote-user"};
+  hooks.canvasReady();
+  await Promise.resolve();
+  assert.equal(labels().length,3);
+  assert.equal(detects(remote,branchWisp),true);
+  assert.equal(spectatorSight(remote,{id:"viewer"}),false);
+  game.user={id:other.userId};
+  hooks.canvasReady();
+  await Promise.resolve();
+  assert.deepEqual(labels(),[["FLOOR\n1A",1]]);
+  assert.deepEqual(markers(),[[200,150,0]]);
+  assert.equal(detects(otherAvatar,branchWisp),false);
+  game.user={id:"gm",isGM:true,isActiveGM:true};
+  delete scene.flags[ns].ownerActorIds;
+  delete scene.flags[ns].run;
+  hooks.updateScene(scene,{["flags."+ns+".-=ownerActorIds"]:null});
+  await Promise.resolve();
+  assert.equal(labels().length,3);
+  assert.equal(detects(owner,branchWisp),false);
 });

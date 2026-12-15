@@ -3,17 +3,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MODULE_ID } from "../../dist/scripts/netarch/constants.js";
 import { registerScannerHooks, resolveScan, wrapRollCards } from "../../dist/scripts/netarch/scanner.js";
-import { environment, makeScene, makeToken, setPath } from "./helpers.mjs";
+import { environment, makeScene, makeToken } from "./helpers.mjs";
 
 test("native Scanner roll cards keep their result and receive context after creation", async () => {
   environment(); makeScene(); let created = false;
   const flags = {};
-  const message = { async setFlag(scope, key, data) { assert.equal(created, true); setPath(flags, `${scope}.${key}`, data); } };
+  const message = { async update(data) { assert.equal(created, true); Object.assign(flags, data.flags); } };
   const chat = { marker: 5, RenderRollCard(roll) { assert.equal(this.marker, 5); assert.equal(roll.resultTotal, 14); created = true; return Promise.resolve(message); } };
   wrapRollCards(chat);
   const result = await chat.RenderRollCard({ ability: "scanner", resultTotal: 14, entityData: { actor: "actor", token: "runner" } });
   assert.equal(result, message);
   assert.deepEqual(flags[MODULE_ID].scan, { actorId: "actor", tokenId: "runner", sceneId: "scene", total: 14 });
+  assert.equal(flags[MODULE_ID].space, "netspace");
+  assert.deepEqual(flags[MODULE_ID].header, { title: "Scanner", action: "Scanner" });
 });
 test("only initiative rolled for the NET prompt receives the NetSpace header", async () => {
   environment(); makeScene();
@@ -27,7 +29,7 @@ test("only initiative rolled for the NET prompt receives the NetSpace header", a
     await chat.RenderRollCard(roll);
   }},[{id:"row",tokenId:"runner"}]);
   await chat.RenderRollCard(roll);
-  assert.deepEqual(writes,[{flags:{[MODULE_ID]:{space:"netspace",header:{title:"Initiative"}}}}]);
+  assert.deepEqual(writes,[{flags:{[MODULE_ID]:{space:"netspace",header:{title:"Initiative",action:"Initiative"}}}}]);
 });
 test("non-Scanner rolls return the original object unchanged", () => {
   environment(); makeScene(); const originalResult = Promise.resolve("native");
@@ -37,14 +39,14 @@ test("non-Scanner rolls return the original object unchanged", () => {
 });
 test("wrapping twice never duplicates Scanner updates", async () => {
   environment(); makeScene(); let flags = 0;
-  const chat = { RenderRollCard: async () => ({ setFlag: async () => { flags++; } }) };
+  const chat = { RenderRollCard: async () => ({ update: async () => { flags++; } }) };
   wrapRollCards(chat); wrapRollCards(chat);
   await chat.RenderRollCard({ ability: "scanner", resultTotal: 9, entityData: { actor: "actor" } });
   assert.equal(flags, 1);
 });
 test("a rejected metadata update never rejects a completed system roll", async () => {
   const { notices } = environment(); makeScene();
-  const message = { setFlag: async () => { throw new Error("permission denied"); } };
+  const message = { update: async () => { throw new Error("permission denied"); } };
   const chat = { RenderRollCard: async () => message }; wrapRollCards(chat);
   const oldError = console.error; console.error = () => {};
   try {

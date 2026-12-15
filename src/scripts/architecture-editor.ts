@@ -4,11 +4,12 @@ import { isCrewJournal } from "./journal-pages.js";
 import { linksFor, physicalScene } from "./access.js";
 import { isIceEntry, CUSTOM_ART, catalogChoiceInput, objectCatalog, rootArtwork, type CatalogEntry, type CatalogField } from "./architecture-catalog.js";
 import { archiveBackground, backgroundChoices, meatspaceBackground, meatspaceBackgroundSource, renderBackgroundPreview } from "./architecture-backgrounds.js";
-import { architectureScenes, hasExistingBackground, rebuildAfterSave, rebuildNetSpaceScene } from "./architecture-scene.js";
+import { architectureScenes, hasExistingBackground, rebuildNetSpaceScene } from "./architecture-scene.js";
 import { openNetCatalog } from "./net-catalog.js";
 import { artwork } from "./architecture-catalog-ui.js";
+import { showWelcome } from "./welcome.js";
 import {
-  addFloor, canEditArchitecture, newFloorObject, normalizeRoot, readArchitecture, removeFloor, rootCandidates, saveArchitecture,
+  addFloor, needsRebuild, canEditArchitecture, newFloorObject, normalizeRoot, readArchitecture, removeFloor, rootCandidates, saveArchitecture,
   demonCapacity, isDemonEntry, type ArchDraft, type ArchFloor, type FloorObject,
 } from "./architecture-model.js";
 
@@ -36,10 +37,30 @@ function button(label: string, icon: string, action: () => void, iconOnly = fals
   if (iconOnly) {
     control.title = label;
     control.setAttribute("aria-label", label);
-    control.classList.add("pnt-icon-button");
+    control.classList.add("icon","pnt-icon-button");
   } else control.append(label);
   control.addEventListener("click", action);
   return control;
+}
+
+function actionMenu(trigger:HTMLButtonElement, panel:HTMLElement) {
+  panel.classList.add("pnt-action-menu");
+  panel.popover="auto";
+  trigger.popoverTargetElement=panel;
+  if (!trigger.classList.contains("pnt-icon-button")) trigger.append(node("i","fas fa-caret-down"));
+  panel.addEventListener("beforetoggle",event=>{
+    if ((event as ToggleEvent).newState!=="open") return;
+    const bounds=trigger.getBoundingClientRect();
+    const zoom=panel.currentCSSZoom || 1;
+    const up=innerHeight-bounds.bottom<130 && bounds.top>130;
+    panel.style.top=up ? "auto" : (bounds.bottom+4)/zoom+"px";
+    panel.style.bottom=up ? (innerHeight-bounds.top+4)/zoom+"px" : "auto";
+    panel.style.right=Math.max(4,Math.min(innerWidth-bounds.right,innerWidth-230*zoom))/zoom+"px";
+  });
+  panel.addEventListener("click",event=>{
+    if ((event.target as Element).closest("button")) panel.hidePopover();
+  });
+  return [trigger,panel];
 }
 
 function art(src: string, className: string) {
@@ -47,6 +68,28 @@ function art(src: string, className: string) {
   image.src = src;
   image.alt = "";
   return image;
+}
+
+function wrapWelcome(input:HTMLTextAreaElement) {
+  const value=input.value;
+  const caret=input.selectionStart;
+  let offset=0, column=0, start=0, added=0, wrapped="";
+  for (const char of value) {
+    if (char==="\n") column=0;
+    else {
+      if (column===80) {
+        wrapped+=value.slice(start,offset)+"\n";
+        start=offset;
+        if (offset<caret) added++;
+        column=0;
+      }
+      column+=char==="\t" ? 4-column%4 : 1;
+    }
+    offset+=char.length;
+  }
+  if (!start) return;
+  input.value=wrapped+value.slice(start);
+  input.setSelectionRange(caret+added,caret+added);
 }
 
 function floorAddress(floor: ArchFloor) {
@@ -117,6 +160,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
   private discoveryChanged=false;
   private selected: string | null;
   private dirty = false;
+  private tab="Architecture";
   private saving = false;
   private status = "";
   private error = false;
@@ -139,10 +183,8 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
   }
 
   private updateBusyControls(shell: HTMLElement | null) {
-    shell?.querySelector(".pnt-demons")?.toggleAttribute("inert", this.saving);
-    shell?.querySelector(".pnt-editor-toolbar")?.toggleAttribute("inert", this.saving);
-    shell?.querySelector(".pnt-editor-body")?.toggleAttribute("inert", this.saving);
-    shell?.querySelector(".pnt-scene-actions")?.toggleAttribute("inert", this.saving);
+    for (const section of shell?.querySelectorAll(":scope > :not(footer), .pnt-scene-actions") ?? [])
+      section.toggleAttribute("inert",this.saving);
     for (const button of shell?.querySelectorAll<HTMLButtonElement>(".pnt-editor-footer > button") ?? []) {
       button.disabled = this.saving;
     }
@@ -155,7 +197,8 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
 
   private changed() {
     this.dirty = true;
-    this.displayStatus("Unsaved changes");
+    this.element.querySelector(".pnt-dirty")?.removeAttribute("hidden");
+    this.displayStatus("");
   }
 
   private async act(action: () => Promise<void> | void) {
@@ -184,6 +227,131 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     await this.redraw();
   }
 
+  private ownerRoster() {
+    const roster=node("section","pnt-demons pnt-owners");
+    roster.setAttribute("aria-label","NetArch Owners");
+    const ids=this.draft.ownerActorIds;
+    const actors=Array.from(game.actors ?? []).filter(a=>a.id && !["blackice","demon","container","vehicle"].includes(String(a.type).toLowerCase()))
+      .sort((a,b)=>a.name.localeCompare(b.name));
+    const counts=new Map<string,number>();
+    for (const actor of actors) counts.set(actor.name,(counts.get(actor.name) ?? 0)+1);
+    const label=(actor:Actor)=>counts.get(actor.name)===1 ? actor.name :
+      [actor.name,actor.folder?.name,actor.id].filter(Boolean).join(" · ");
+    const candidates=actors.filter(actor=>!ids.includes(actor.id!)).map(actor=>({
+      id:actor.id!,label:label(actor),search:[actor.name,actor.folder?.name,actor.id].join(" ").toLowerCase(),
+    }));
+    const add=(id:string)=>void this.act(async()=>{
+      if (!id || ids.includes(id)) return;
+      if (!actors.some(actor=>actor.id===id)) throw Error("Choose a netrunner from the world Actors directory.");
+      ids.push(id);
+      this.changed();
+      await this.redraw();
+    });
+    const picker=node("div","pnt-owner-picker");
+    const search=node("input");
+    search.type="text";
+    search.inputMode="search";
+    search.autocomplete="off";
+    search.placeholder="Search netrunners…";
+    search.setAttribute("aria-label","Search owner actors");
+    search.setAttribute("role","combobox");
+    search.setAttribute("aria-autocomplete","list");
+    const list=node("div","pnt-owner-results");
+    list.id="pnt-owners-"+foundry.utils.randomID();
+    list.setAttribute("role","listbox");
+    search.setAttribute("aria-controls",list.id);
+    let selected="";
+    let index=-1;
+    const create=button("Add Owner","fa-plus",()=>add(selected));
+    create.disabled=true;
+    const close=()=>{
+      list.hidden=true;
+      search.setAttribute("aria-expanded","false");
+      search.removeAttribute("aria-activedescendant");
+    };
+    const highlight=(next:number)=>{
+      list.children[index]?.setAttribute("aria-selected","false");
+      index=next;
+      const row=list.children[index];
+      if (!row) return;
+      row.setAttribute("aria-selected","true");
+      search.setAttribute("aria-activedescendant",row.id);
+      row.scrollIntoView({block:"nearest"});
+    };
+    const show=()=>{
+      const query=search.value.trim().toLowerCase();
+      const matches=selected ? candidates : candidates.filter(actor=>actor.search.includes(query));
+      list.replaceChildren();
+      list.hidden=false;
+      search.setAttribute("aria-expanded","true");
+      search.removeAttribute("aria-activedescendant");
+      index=-1;
+      for (const actor of matches) {
+        const option=node("div","",actor.label);
+        option.id=list.id+"-"+actor.id;
+        option.setAttribute("role","option");
+        option.onclick=()=>{
+          selected=actor.id;
+          search.value=actor.label;
+          create.disabled=false;
+          close();
+        };
+        list.append(option);
+      }
+      if (!matches.length) list.textContent="No matching actors";
+      else if (selected || query) highlight(Math.max(0,matches.findIndex(actor=>actor.id===selected)));
+    };
+    close();
+    list.onmousedown=event=>event.preventDefault();
+    search.onfocus=()=>{if (selected) search.select();show();};
+    search.onclick=()=>{if (list.hidden) show();};
+    search.onblur=close;
+    search.oninput=()=>{selected="";create.disabled=true;show();};
+    search.onkeydown=event=>{
+      if (event.key==="Escape" && !list.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      } else if (event.key==="ArrowDown" || event.key==="ArrowUp") {
+        event.preventDefault();
+        if (list.hidden) show();
+        const count=list.childElementCount;
+        if (count) highlight(event.key==="ArrowDown" ? (index+1)%count : index<=0 ? count-1 : index-1);
+      } else if (event.key==="Enter") {
+        event.preventDefault();
+        if (!list.hidden) list.querySelector<HTMLElement>('[aria-selected="true"]')?.click();
+        else if (selected) create.click();
+      }
+    };
+    picker.append(search,list);
+    roster.append(node("h2","pnt-pane-title","NetArch Owners"),picker,create);
+    if (!ids.length) roster.append(node("span","hint pnt-owner-hint","Or drag a world actor here"));
+    roster.title="Owners can defend from NetSpace or jack in through an access point. Native Black ICE ignores them.";
+    roster.ondragover=event=>event.preventDefault();
+    roster.ondrop=event=>{
+      event.preventDefault();
+      event.stopPropagation();
+      let data:{type?:string;uuid?:string};
+      try {data=JSON.parse(event.dataTransfer?.getData("text/plain") ?? "");} catch {return;}
+      if (data.type!=="Actor") return;
+      const actor=actors.find(a=>a.uuid===data.uuid);
+      if (actor) add(actor.id!);
+      else ui.notifications?.warn("Drop a netrunner from the world Actors directory.");
+    };
+    for (const id of ids) {
+      const actor=actors.find(a=>a.id===id);
+      const name=actor ? label(actor) : "Missing actor ("+id+")";
+      const row=node("div","pnt-demon-row");
+      row.append(art(actor?.img || "icons/svg/mystery-man.svg","pnt-defender-art"),node("span","",name),button("Remove owner "+name,"fa-xmark",()=>void this.act(async()=>{
+        ids.splice(ids.indexOf(id),1);
+        this.changed();
+        await this.redraw();
+      }),true));
+      roster.append(row);
+    }
+    return roster;
+  }
+
   private demonRoster(catalog:CatalogEntry[]) {
     const {limit,count,placed}=demonCapacity(this.draft,catalog);
     const roster=node("section","pnt-demons");
@@ -192,12 +360,21 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     title.title="One Demon per six floors, including branches and floor objects.";
     if(count>limit) title.classList.add("pnt-error");
     roster.append(title);
-    const actors=Array.from(game.actors ?? []).filter(a=>String(a.type)==="demon")
-      .sort((a,b)=>a.name.localeCompare(b.name));
+    const counts=new Map<string,number>();
+    const actors=Array.from(game.actors ?? []).filter(a=>String(a.type)==="demon").map(actor=>{
+      const path:string[]=[];
+      for(let folder=actor.folder;folder;folder=folder.folder) path.unshift(folder.name);
+      const label=actor.name+" — "+(path.join(" / ") || "Unfiled");
+      counts.set(label,(counts.get(label) ?? 0)+1);
+      return {label,uuid:actor.uuid,img:actor.img};
+    }).sort((a,b)=>a.label.localeCompare(b.label) || a.uuid.localeCompare(b.uuid));
     const picker=(label:string,uuid?:string)=>{
       const select=node("select");
       select.setAttribute("aria-label",label);
-      for(const actor of actors) select.add(new Option(actor.name,actor.uuid));
+      for(const actor of actors) {
+        const text=counts.get(actor.label)!>1 ? actor.label+" ("+actor.uuid+")" : actor.label;
+        select.add(new Option(text,actor.uuid));
+      }
       if(uuid){
         if(!actors.some(a=>a.uuid===uuid))select.add(new Option("Missing Demon",uuid));
         select.value=uuid;
@@ -219,6 +396,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     for(const floor of new Set(placed)){
       const jump=button(location(floor)+" ("+placed.filter(f=>f===floor).length+")","fa-layer-group",()=>void this.act(async()=>{
         this.selected=floor.id;
+        this.tab="Architecture";
         await this.redraw();
       }));
       jump.title="Edit existing Demon floor objects";
@@ -228,13 +406,15 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       const label="Demon "+(index+1);
       const row=node("div","pnt-demon-row");
       const actor=picker(label+" actor",demon.actorUuid);
-      actor.onchange=()=>{demon.actorUuid=actor.value;this.changed();};
+      const image=()=>actors.find(entry=>entry.uuid===actor.value)?.img || "icons/svg/mystery-man.svg";
+      const portrait=art(image(),"pnt-defender-art");
+      actor.onchange=()=>{demon.actorUuid=actor.value;portrait.src=image();this.changed();};
       const floor=node("select");
       floor.setAttribute("aria-label",label+" starting floor");
       for(const target of this.draft.floors)floor.add(new Option(location(target),target.id));
       floor.value=demon.floorId;
       floor.onchange=()=>{demon.floorId=floor.value;this.changed();};
-      row.append(actor,floor,button("Remove "+label,"fa-trash",()=>void this.act(async()=>{
+      row.append(portrait,actor,floor,button("Remove "+label,"fa-trash",()=>void this.act(async()=>{
         this.draft.demons.splice(index,1);
         this.changed();
         await this.redraw();
@@ -539,14 +719,16 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     }
     const heading = node("div", "pnt-floor-heading");
     const address = node("div", "pnt-floor-address");
-    address.append(node("h2", "pnt-pane-title", floorAddress(floor)));
+    address.append(node("h2", "pnt-pane-title", location(floor)));
     const parent = this.draft.floors.find(candidate => candidate.id === floor.parentId);
     if (parent) address.append(node("small", "pnt-floor-origin", "From " + floorAddress(parent)));
     heading.append(address);
     const actions = node("div", "pnt-floor-actions");
+    const more=node("div");
+    const toggle=button("Floor options","fa-ellipsis",()=>{},true);
     actions.append(button("Add floor", "fa-plus", () => this.appendFloor(floor, "continue")),
       button("Add branch", "fa-code-branch", () => this.appendFloor(floor, "branch")),
-      button("Remove " + location(floor), "fa-trash", () => void this.act(() => this.deleteFloor(floor)), true));
+      ...actionMenu(toggle,more));
     heading.append(actions);
     detail.append(heading);
     if (floor.objects.length > 3) detail.append(node("p", "pnt-error", "This imported floor exceeds three objects. Move or remove extras before saving."));
@@ -556,13 +738,14 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       root.append(art(this.draft.rootArt || rootArtwork(), "pnt-root-art"), node("strong", "", "Root"));
       detail.append(root);
     } else if (rootCandidates(this.draft).some(candidate => candidate.id === floor.id)) {
-      detail.append(button("Set as Root", "fa-diagram-project", () => void this.act(async () => {
+      more.append(button("Set as Root", "fa-diagram-project", () => void this.act(async () => {
         this.draft.rootId = floor.id;
         normalizeRoot(this.draft);
         this.changed();
         await this.redraw();
       })));
     }
+    more.append(button("Remove " + location(floor), "fa-trash", () => void this.act(() => this.deleteFloor(floor))));
     return detail;
   }
 
@@ -584,7 +767,12 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
   private async save() {
     if (this.saving) return;
     const invalid = this.element.querySelector<HTMLInputElement>(".pnt-editor-shell :invalid");
-    if (invalid) { invalid.reportValidity(); return; }
+    if (invalid) {
+      const tab=invalid.closest<HTMLElement>("[data-panel]")?.dataset.panel;
+      if (tab) this.selectTab(this.element,tab);
+      invalid.reportValidity();
+      return;
+    }
     if (!canEditArchitecture(this.item)) throw Error("You no longer have permission to edit this item.");
     this.setSaving(true);
     this.displayStatus("Saving architecture…");
@@ -595,12 +783,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
         this.discoveryChanged=false;
       }
       this.dirty = false;
-      const scenes = architectureScenes(this.item);
-      await rebuildAfterSave(this.item, scenes.length ? message => this.displayStatus(message) : undefined);
-      const revision = foundry.utils.getProperty(this.item, "flags.pneuma-nettools.rebuildRevision");
-      const rebuilt = scenes.length && game.user?.isActiveGM && scenes.every(scene =>
-        foundry.utils.getProperty(scene, "flags.pneuma-nettools.builtRevision") === revision);
-      this.displayStatus(rebuilt ? (scenes.length === 1 ? "Saved and scene rebuilt" : "Saved and scenes rebuilt") : "Saved");
+      this.displayStatus("Saved");
     } finally {
       this.setSaving(false);
       await this.redraw();
@@ -636,15 +819,106 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     choose.className = "net-catalog-thumbnail";
     choose.prepend(art(current || "icons/svg/item-bag.svg",""));
     portrait.append(choose);
-    const label = node("label","pnt-header-field","Name");
+    const label = node("label","pnt-header-field");
     const name = node("input");
     name.required = true;
     name.value = draft.name;
     name.setAttribute("aria-label","NetArch name");
     name.addEventListener("input",()=>{ draft.name = name.value; this.changed(); });
     label.append(name);
-    section.append(portrait,label);
+    const dirty=node("span","pnt-dirty");
+    dirty.title="Unsaved changes";
+    dirty.hidden=!this.dirty;
+    section.append(portrait,dirty,label);
     return section;
+  }
+
+  private networkControls() {
+    const draft=this.draft;
+    const network=draft.network;
+    const panel=node("section","pnt-network");
+    panel.append(node("h2","pnt-pane-title","Network Identity"));
+    const name=node("input");
+    name.type="text";
+    name.placeholder=draft.name;
+    name.value=network.publicName;
+    name.oninput=()=>{network.publicName=name.value;this.changed();};
+    const logo=node("div","pnt-root-controls");
+    logo.append(node("strong","","Logo"),artwork(network.logo || undefined,draft.img || "icons/svg/item-bag.svg",path=>{
+      if (!this.rendered || draft!==this.draft) return;
+      network.logo=path ?? "";
+      this.changed();
+    },false,"Choose network logo"));
+    const welcome=node("textarea");
+    welcome.rows=4;
+    welcome.cols=80;
+    welcome.wrap="off";
+    welcome.spellcheck=false;
+    welcome.setAttribute("aria-label","Welcome Message");
+    welcome.placeholder="Sent privately to each runner on Jack In";
+    welcome.value=network.welcome;
+    wrapWelcome(welcome);
+    network.welcome=welcome.value;
+    const updateWelcome=()=>{
+      wrapWelcome(welcome);
+      network.welcome=welcome.value;
+      this.changed();
+    };
+    welcome.addEventListener("input",event=>{if (!(event instanceof InputEvent && event.isComposing)) updateWelcome();});
+    welcome.addEventListener("compositionend",updateWelcome);
+    const composer=node("div","pnt-composer");
+    const ruler=node("div","pnt-column-ruler");
+    ruler.setAttribute("aria-hidden","true");
+    ruler.textContent=Array.from({length:8},(_,i)=>"....|..."+(i+1)+"0").join("");
+    welcome.onscroll=()=>{ruler.scrollLeft=welcome.scrollLeft;};
+    const tools=node("div","pnt-composer-tools");
+    const typing=node("input");
+    typing.type="checkbox";
+    typing.checked=!!network.typewriter;
+    typing.onchange=()=>{network.typewriter=typing.checked;this.changed();};
+    const animation=node("label");
+    animation.append(typing,"Typewriter");
+    const preview=button("Preview","fa-eye",()=>showWelcome(network,true));
+    const expanded=node("dialog","pnt-expanded-welcome");
+    expanded.setAttribute("aria-label","Edit Welcome Message");
+    const container=node("div","pnt-welcome-field");
+    const expand=button("Expand editor","fa-expand",()=>{
+      expanded.append(composer);
+      expanded.showModal();
+      welcome.focus();
+    },true);
+    const done=button("Done","fa-check",()=>expanded.close());
+    expanded.onclose=()=>{
+      container.prepend(composer);
+      expand.focus();
+    };
+    tools.append(animation,preview,expand,done);
+    composer.append(node("strong","","Welcome Message"),ruler,welcome,tools);
+    container.append(composer,expanded);
+    const playlist=node("select");
+    playlist.setAttribute("aria-label","Playlist");
+    playlist.add(new Option("None",""));
+    for (const list of Array.from(game.playlists ?? []).sort((a,b)=>a.name.localeCompare(b.name)))
+      playlist.add(new Option(list.name,list.id!));
+    playlist.value=network.playlistId;
+    if (network.playlistId && !playlist.value) playlist.add(new Option("Missing playlist",network.playlistId,true,true));
+    const keep=node("input");
+    keep.type="checkbox";
+    keep.checked=network.keepPlaying;
+    keep.disabled=!playlist.value;
+    keep.onchange=()=>{network.keepPlaying=keep.checked;this.changed();};
+    playlist.onchange=()=>{network.playlistId=playlist.value;keep.disabled=!playlist.value;this.changed();};
+    const field=(text:string,control:HTMLElement)=>{
+      const label=node("label","pnt-header-field",text);
+      label.append(control);
+      return label;
+    };
+    const toggle=node("label","pnt-keep-playing");
+    toggle.append(keep,"Keep playing in Meatspace while jacked in");
+    panel.append(field("Public Name",name),logo,container);
+    const music=node("section","pnt-music");
+    music.append(node("h2","pnt-pane-title","Music"),field("Playlist",playlist),toggle);
+    return {panel,music};
   }
 
   private rootControls() {
@@ -711,6 +985,9 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     }
     actions.append(config,view);
     if (game.user?.isGM) {
+      const badge=node("span","pnt-rebuild-required","Rebuild Required");
+      badge.title="Saved changes will apply to this scene on rebuild. Rebuilding ends the current run.";
+      badge.hidden=!scene || !needsRebuild(scene,this.item);
       const rebuild = button("Rebuild NetSpace Scene", "fa-arrows-rotate", () => void this.act(async () => {
         if (!scene || rebuild.disabled) return;
         rebuild.disabled = true;
@@ -718,12 +995,13 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
         try {
           if (!await confirmAction("Rebuild NetSpace Scene?", "<p>Rebuild the linked scene from the saved architecture? This ends its current NET run and resets its obstacles and token REZ. Unsaved editor changes stay in the editor.</p>", "Rebuild Scene")) return;
           await rebuildNetSpaceScene(scene, this.item, message => this.displayStatus(message));
+          badge.hidden=!needsRebuild(scene,this.item);
           this.displayStatus(this.dirty ? "Scene rebuilt · Unsaved changes" : "Scene rebuilt");
         } finally {
           this.setSaving(false);
           rebuild.disabled = !game.user?.isActiveGM;
         }
-      }), true);
+      }),true);
       rebuild.disabled = !scene || !game.user.isActiveGM;
       if (!scene) rebuild.title = config.title;
       else if (!game.user.isActiveGM) rebuild.title = "The active GM can rebuild this scene.";
@@ -733,9 +1011,9 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
         await placeAccessPoint(scene,this.item);
       }),true);
       place.disabled=!scene || !linksFor(scene);
-      actions.append(rebuild,place);
+      actions.append(rebuild,place,badge);
     }
-    section.append(preview,label);
+    section.append(label,preview);
     return {section,actions};
   }
 
@@ -759,7 +1037,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       this.discoveryChanged=true;
       this.changed();
     };
-    const dvLabel=node("label","pnt-header-field","Pathfinder DV");
+    const dvLabel=node("label","pnt-header-field","DV");
     const journalLabel=node("label","pnt-header-field","Discovery Page");
     dvLabel.append(dv);
     journalLabel.append(journal);
@@ -767,25 +1045,82 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     return row;
   }
 
+  private selectTab(shell:HTMLElement,name:string) {
+    this.tab=name;
+    for (const panel of shell.querySelectorAll<HTMLElement>(".pnt-editor-shell > [data-panel]")) panel.hidden=panel.dataset.panel!==name;
+    for (const tab of shell.querySelectorAll<HTMLButtonElement>(".pnt-editor-tabs button")) {
+      const active=tab.textContent===name;
+      tab.classList.toggle("active",active);
+      tab.setAttribute("aria-selected",String(active));
+      tab.tabIndex=active ? 0 : -1;
+    }
+  }
+
   protected override async _renderHTML() {
-    const shell = node("div", "pnt-editor-shell");
-    const top = node("div", "pnt-editor-toolbar");
+    const shell=node("div","pnt-editor-shell");
+    const top=node("div","pnt-editor-toolbar");
+    top.append(this.itemControls());
+    const tabs=node("nav","tabs pnt-editor-tabs");
+    tabs.setAttribute("role","tablist");
+    tabs.setAttribute("aria-label","NetArch editor");
+    shell.append(top,tabs);
+    const addTab=(name:string,panel:HTMLElement)=>{
+      const tab=node("button","item",name);
+      tab.type="button";
+      tab.setAttribute("role","tab");
+      tab.onclick=()=>this.selectTab(shell,name);
+      tabs.append(tab);
+      panel.dataset.panel=name;
+      panel.setAttribute("role","tabpanel");
+      panel.setAttribute("aria-label",name);
+      shell.append(panel);
+    };
+    tabs.onkeydown=event=>{
+      const buttons=Array.from(tabs.querySelectorAll("button"));
+      const index=buttons.indexOf(event.target as HTMLButtonElement);
+      const next=event.key==="Home" ? 0 : event.key==="End" ? buttons.length-1 :
+        event.key==="ArrowRight" ? index+1 : event.key==="ArrowLeft" ? index-1 : undefined;
+      if (next===undefined) return;
+      event.preventDefault();
+      const tab=buttons[(next+buttons.length)%buttons.length]!;
+      tab.click();
+      tab.focus();
+    };
+    const catalog=objectCatalog();
+    const body=node("div","pnt-editor-body");
+    body.append(this.floorMap(catalog),this.floorPanel(catalog));
+    addTab("Architecture",body);
+
+    const rosters=node("div","pnt-rosters");
+    if (game.user?.isGM) rosters.append(this.ownerRoster());
+    rosters.append(this.demonRoster(catalog));
+    addTab("Defenders",rosters);
+
     const scene=this.sceneControls();
-    top.append(this.itemControls(),this.rootControls(),scene.section);
-    if (game.user?.isGM) top.append(this.pathfinderControls());
-    const body = node("div", "pnt-editor-body");
-    const catalog = objectCatalog();
-    body.append(this.floorMap(catalog), this.floorPanel(catalog));
-    const footer = node("footer", "pnt-editor-footer");
-    const status = node("span", "pnt-editor-status" + (this.error ? " pnt-error" : ""), this.status);
-    status.setAttribute("role", "status");
-    status.setAttribute("aria-live", "polite");
-    if (game.user?.isGM) footer.append(button("Object catalog", "fa-book-open", () => void this.act(async () => {
-      await openNetCatalog("objects",()=>{ if (this.rendered) void this.redraw(); });
+    const config=node("div","pnt-editor-config");
+    const appearance=node("section","pnt-appearance");
+    appearance.append(node("h2","pnt-pane-title","Appearance"),scene.section,this.rootControls());
+    const {panel,music}=this.networkControls();
+    config.append(panel,appearance,music);
+    if (game.user?.isGM) {
+      const pathfinder=node("section");
+      pathfinder.append(node("h2","pnt-pane-title","Pathfinder"),this.pathfinderControls());
+      config.append(pathfinder);
+    }
+    addTab("Configuration",config);
+    this.selectTab(shell,this.tab);
+
+    const footer=node("footer","pnt-editor-footer");
+    const status=node("span","pnt-editor-status"+(this.error ? " pnt-error" : ""),this.status);
+    status.setAttribute("role","status");
+    status.setAttribute("aria-live","polite");
+    if (game.user?.isGM) footer.append(button("Catalog","fa-book-open",()=>void this.act(async()=>{
+      await openNetCatalog("objects",()=>{if (this.rendered) void this.redraw();});
     })));
-    footer.append(status, scene.actions, button("Reload item", "fa-rotate-left", () => void this.act(() => this.reload())),
-      button("Save architecture", "fa-floppy-disk", () => void this.act(() => this.save())));
-    shell.append(top, this.demonRoster(catalog), body, footer);
+    footer.append(scene.actions,status,
+      button("Reload","fa-rotate-left",()=>void this.act(()=>this.reload())),
+      button("Save","fa-floppy-disk",()=>void this.act(()=>this.save())));
+    shell.append(footer);
     this.updateBusyControls(shell);
     return shell;
   }

@@ -63,6 +63,11 @@ export function sceneResources(scene:Scene) {
     if (member.combatId) keys.push("Combat."+member.combatId);
   }
   const physical=get("links.meatspaceSceneUuid");
+  const owner=get("ownerTokenId");
+  const owners=get("ownerActorIds");
+  if (Array.isArray(owners)) for (const id of owners) keys.push("Actor."+id);
+  const actorId=typeof owner==="string" && scene.tokens.get(owner)?.actorId;
+  if (actorId) keys.push("Actor."+actorId);
   if (typeof physical==="string" && get("run")) keys.push(physical);
   return keys;
 }

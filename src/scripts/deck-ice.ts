@@ -1,6 +1,6 @@
 import {gear,currentDeck} from "./deck-gear.js";
 import {installedPrograms,activeProgram,nativeProgramClass} from "./native-net.js";
-import {runnersFor} from "./run-party.js";
+import {runnerBody,runnersFor} from "./run-party.js";
 import {physicalScene} from "./access.js";
 import type {IceAttackProfile} from "./ice-attack-profile.js";
 
@@ -14,7 +14,7 @@ export function deployedBy(token:TokenDocument){
   if(!avatar)return;
   const run=runnersFor(scene).find(r=>r.avatarId===avatar);
   if(!run)return;
-  const actor=physicalScene(scene)?.tokens.find(t=>t.uuid===run.bodyUuid)?.actor;
+  const actor=runnerBody(scene,run,physicalScene(scene))?.actor;
   if(!actor || currentDeck(actor)?.id!==get(token,native+"sourceCyberdeckId"))return;
   const item=installedPrograms(actor).find(i=>i.uuid===get(token,native+"programUUID") && activeProgram(i) &&
     nativeProgramClass(i)==="Black ICE" && get(i,native+"biTokenId")===token.id);

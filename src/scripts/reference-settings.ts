@@ -92,6 +92,8 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   const form=document.createElement("div");
   form.className="pnt-reference-form";
   const program=key==="programs";
+  const builtInIds=new Set((program ? programs : netActions).map(([name])=>entryId(name)));
+  const canRemove=(entry:Entry)=>!!entry.id && !builtInIds.has(entry.id);
   const noun=program ? "program" : "NET action";
   form.innerHTML=`
     <div class="pnt-reference-workspace">
@@ -135,6 +137,8 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   const matches=(entry:Entry)=>entry.name.toLowerCase().includes(query.trim().toLowerCase());
   const drawDetail=()=>{
     const entry=selected;
+    if (entry && canRemove(entry)) fields.append(remove);
+    else remove.remove();
     fields.hidden=!entry;
     empty.hidden=!!entry;
     empty.textContent=entries.length ? "No matching entries." : "Add a "+noun+" to get started.";
@@ -200,7 +204,7 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
     name.focus();
   };
   remove.onclick=()=>{
-    if(!selected)return;
+    if(!selected || !canRemove(selected))return;
     const visible=entries.filter(matches), index=visible.indexOf(selected);
     entries=entries.filter(entry=>entry!==selected);
     selected=visible[index+1] ?? visible[index-1];

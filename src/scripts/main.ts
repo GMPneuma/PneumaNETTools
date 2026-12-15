@@ -1,3 +1,4 @@
+import { registerNetworkMusic } from "./network-music.js";
 import {registerEntryCards} from "./deck-actions.js";
 import {registerRecovery} from "./deck-recovery.js";
 import {registerGear,deckHardened} from "./deck-gear.js";
@@ -19,7 +20,8 @@ import { registerObjectCatalog } from "./architecture-catalog.js";
 import { registerArchitectureSheet } from "./architecture-entry.js";
 import { registerInterface } from "./interface.js";
 import { registerNetSheetActions } from "./obstacle.js";
-import { runnersFor, getCombatContext, getAvatarCombatant, getNetActionReadout, linksFor, migratePublicViews, registerNetMovementRestriction, registerRun, netDamageAction, respondToNetAttack, runActivity, runCommand, runFor, visibleToPlayers } from "./run.js";
+import { runnersFor, getCombatContext, getAvatarCombatant, getNetActionReadout, linksFor, migratePublicViews, registerNetMovementRestriction, registerRun, netDamageAction, respondToNetAttack, runActivity, runCommand, visibleToPlayers } from "./run.js";
+import {spectatorSight} from "./run-party.js";
 import { MODULE_ID } from "./run-channel.js";
 import { registerBlackICE } from "./black-ice.js";
 import { ensureBundledNetActors } from "./bundled-net-actors.js";
@@ -44,27 +46,28 @@ Hooks.once("init", () => {
   registerInterface();
   registerNetContext();
   registerNetHud();
+  registerNetworkMusic();
   registerNetFloorDisplay();
   registerRezIndicators();
   registerNetSheetActions((actor, token, event, control) => {
-    const scene = game.scenes?.find(candidate => {
-      const run = runFor(candidate);
-      if (!run || run.userId !== game.user?.id) return false;
-      const body = game.scenes?.find(s => s.uuid === linksFor(candidate)?.meatspaceSceneUuid)?.tokens.find(t => t.uuid === run.bodyUuid);
-      const avatar = candidate.tokens.get(run.avatarId);
-      if (token) return token.uuid === body?.uuid || token.uuid === avatar?.uuid;
-      return actor.uuid === body?.actor?.uuid || actor.uuid === avatar?.actor?.uuid;
-    });
-    if (!scene) return false;
+    const match=game.scenes?.contents.flatMap(scene=>runnersFor(scene).filter(run=>run.userId===game.user?.id)
+      .map(run=>({scene,run}))).find(({scene,run})=>{
+        const avatar=scene.tokens.get(run.avatarId);
+        if (token) return token.uuid===run.bodyUuid || token.uuid===avatar?.uuid;
+        const body=game.scenes?.find(s=>s.uuid===linksFor(scene)?.meatspaceSceneUuid)?.tokens.find(t=>t.uuid===run.bodyUuid);
+        return actor.uuid===body?.actor?.uuid || actor.uuid===avatar?.actor?.uuid;
+      });
+    if (!match) return false;
+    const {scene,run}=match;
     const task=async()=>{
-      if (control.dataset.interfaceAbility==="backdoor") return runCommand(scene,"backdoor",undefined,undefined,event);
+      if (control.dataset.interfaceAbility==="backdoor") return runCommand(scene,"backdoor",undefined,undefined,event,run.id);
       const program=control.dataset.programId;
       const execution=control.dataset.executionType;
       if (execution==="rez" || execution==="derez")
-        return runActivity(scene,{id:execution==="rez" ? "activate-program" : "deactivate-program",program});
+        return runActivity(scene,{id:execution==="rez" ? "activate-program" : "deactivate-program",program},run.id);
       const targets=Array.from(game.user?.targets ?? []).filter(candidate=>candidate.document.parent?.id===scene.id);
       if (targets.length!==1) throw Error("Target one token on the NET scene or right-click a NET target.");
-      return runActivity(scene,{id:program ? "activate-program" : "zap",program,target:targets[0]!.id});
+      return runActivity(scene,{id:program ? "activate-program" : "zap",program,target:targets[0]!.id},run.id);
     };
     void task().catch(error=>ui.notifications?.error(String(error.message ?? error)));
     return true;
@@ -81,37 +84,16 @@ Hooks.once("setup", () => {
   const tokens = CONFIG.Token.objectClass.prototype as unknown as {_isVisionSource(this: Token): boolean};
   const native = tokens._isVisionSource;
   tokens._isVisionSource = function(this: Token) {
-    if (native.call(this)) return true;
     const doc = this.document;
-    if (!doc.parent || !game.user || game.user.isGM || doc.hidden || !doc.sight.enabled || this.isPreview) return false;
-    const run = runFor(doc.parent);
-    return !!run && runnersFor(doc.parent).some(member=>member.avatarId===doc.id) && visibleToPlayers(doc.parent) && run.watchers.includes(game.user.id!);
+    if (!doc.parent || !game.user || game.user.isGM) return native.call(this);
+    const sight=spectatorSight(doc,game.user);
+    return sight===undefined ? native.call(this) : sight && !this.isPreview && visibleToPlayers(doc.parent);
   };
 });
 
-// Return participants still viewing the NET canvas when a GM ends or rebuilds the run.
-const returnScenes = new Map<string,string>();
-function remember(scene: Scene) {
-  const id = scene.id!, run = runFor(scene), user = game.user;
-  if (!user || user.isGM) return;
-  const meatspace = linksFor(scene)?.meatspaceSceneUuid;
-  const previous = returnScenes.get(id);
-  if (meatspace && run && (run.userId === user.id || (visibleToPlayers(scene) && run.watchers.includes(user.id!)))) {
-    returnScenes.set(id,meatspace);
-  } else if (previous || (meatspace && visibleToPlayers(scene) && canvas?.scene?.id === id)) {
-    returnScenes.delete(id);
-    if (canvas?.scene?.id === id) {
-      const physical = game.scenes?.find(entry=>entry.uuid === (previous ?? meatspace) && entry.visible);
-      const target = physical ?? game.scenes?.active;
-      if (target && target.id !== id) void target.view();
-    }
-  }
-}
 const migrateViews = () => { void migratePublicViews().catch(error=>ui.notifications?.error(String(error))); };
 Hooks.once("ready", migrateViews);
 Hooks.on("userConnected", migrateViews);
-Hooks.once("ready", () => { for (const scene of game.scenes ?? []) remember(scene); });
-Hooks.on("updateScene", remember);
 
 Hooks.once("ready",()=>void readyNetArchScanner().catch(error=>ui.notifications?.error(String(error))));
 const provisionNetActors = () => void ensureBundledNetActors().catch(error => ui.notifications?.error(String(error)));

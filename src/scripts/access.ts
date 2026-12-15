@@ -121,16 +121,34 @@ export function accessPointData(point:TokenDocument) {
   return foundry.utils.getProperty(point,"flags.pneuma-nettools") as AccessPointData | undefined;
 }
 
+// Share the architecture shortcut without granting sight of a private Access Point.
+export function revealedArchitectures(physical:Scene) {
+  const ids=new Set<string>();
+  for (const token of physical.tokens) {
+    const ap=accessPointData(token);
+    if (ap?.accessPoint && ap.netarch && ap.discovery?.revealed) ids.add(ap.netarch);
+  }
+  return ids;
+}
+
 export function canSeeAccessPoint(point:TokenDocument,user:User) {
   const ap=accessPointData(point);
   const seen=ap?.discovery;
   return ap?.accessPoint===true && !!(user.isGM || seen?.revealed && (seen.public || seen.users?.includes(user.id!)));
 }
 
+export function entryBlockReason(body: TokenDocument, user: User) {
+  const actor=body.actor;
+  if (!actor?.testUserPermission(user,"OWNER")) return "Select a runner you control.";
+  if (!interfaceActions(actor)) return "Select an active NET role on the runner's sheet.";
+  if (deckDisabled(actor)) return "The runner's cyberdeck is disabled.";
+  if (!actor.items.some(item=>String(item.type)==="cyberdeck" && foundry.utils.getProperty(item,"system.equipped")==="equipped"))
+    return "Equip a cyberdeck on the runner's sheet.";
+  return undefined;
+}
+
 export function eligibleBody(body: TokenDocument, user: User) {
-  const actor = body.actor;
-  return !!actor?.testUserPermission(user, "OWNER") && !!interfaceActions(actor) && !deckDisabled(actor)
-    && actor.items.some(item => String(item.type) === "cyberdeck" && foundry.utils.getProperty(item, "system.equipped") === "equipped");
+  return !entryBlockReason(body,user);
 }
 
 export function entryAllowed(scene:Scene) {

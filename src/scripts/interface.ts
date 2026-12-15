@@ -1,5 +1,6 @@
+import { networkFor, networkName } from "./network.js";
 import {smithyOptions} from "./deck-actions.js";
-import { accessPointData, accessPointOptions, ALLOW_STEALTH_NETRUNNING, AP_OUT_OF_RANGE, architectureDiscovered, entryOptions, entryAllowed, eligibleBody, NO_AP_SIGHT, requiresAccessPoint, stealthNetrunningAllowed } from "./access.js";
+import { accessPointData, accessPointOptions, ALLOW_STEALTH_NETRUNNING, AP_OUT_OF_RANGE, architectureDiscovered, entryOptions, entryAllowed, eligibleBody, entryBlockReason, NO_AP_SIGHT, requiresAccessPoint, stealthNetrunningAllowed } from "./access.js";
 
 import { clearLinks, createNetArch, deleteNetArch, endRunnerConnection, jackOutReason, linkArchitectureHere, linksFor, netActionLabel, runnersFor, runCommand, runFor, suggestedNetArchName, setAccessPointRequired, setJackInAllowed, setPlayerVisibility, visibleToPlayers } from "./run.js";
 import { confirmAction } from "./confirmation.js";
@@ -205,10 +206,10 @@ function findMeatspace(net: Scene) {
   return meatspace;
 }
 
-async function view(scene: Scene, tokenId?: string) {
+export async function view(scene: Scene, tokenId?: string) {
   if (canvas?.scene?.id !== scene.id) {
     const result = await scene.view();
-    if (typeof result === "number") throw new Error(`Could not view ${scene.name}. Check the scene permissions.`);
+    if (typeof result === "number") throw new Error(`Could not view ${networkName(scene)}. Check the scene permissions.`);
   }
   const token = tokenId ? scene.tokens.get(tokenId)?.object : undefined;
   if (token?.isOwner && token.isVisible) token.control({ releaseOthers: true });
@@ -220,19 +221,20 @@ function updateNetView() {
   const previous = netView;
   const meatspaceUuid = scene && linksFor(scene)?.meatspaceSceneUuid;
   const runners = scene && meatspaceUuid ? runnersFor(scene) : [];
-  const runner = runners.find(member => member.userId === userId);
+  const mine=runners.filter(member=>!member.resident && member.userId===userId);
+  const runner=mine.find(member=>member.bodyUuid===previous?.bodyUuid) ?? mine[0];
   const watching = !!userId && !!runners[0]?.watchers.includes(userId);
-  const hasPlayerRunner = runners.some(member => !game.users?.get(member.userId)?.isGM);
+  const hasPlayerRunner = runners.some(member => !member.netOwner && !game.users?.get(member.userId)?.isGM);
   netView = scene?.id && userId && meatspaceUuid && (runner || watching) ? {
     sceneId: scene.id, meatspaceUuid, userId, bodyUuid: runner?.bodyUuid, watching, hasPlayerRunner,
   } : undefined;
 
   if (!previous || previous.sceneId !== scene?.id || previous.userId !== userId) return;
   const runnerLeft = previous.bodyUuid && !runner;
-  const spectatorsLeave = previous.watching && (!runners.length || (previous.hasPlayerRunner && !hasPlayerRunner));
+  const spectatorsLeave = previous.watching && !runner && (!watching || (previous.hasPlayerRunner && !hasPlayerRunner));
   if (!runnerLeft && !spectatorsLeave) return;
 
-  const meatspace = game.scenes?.find(candidate => candidate.uuid === previous.meatspaceUuid);
+  const meatspace = game.scenes?.find(candidate => candidate.uuid === previous.meatspaceUuid && candidate.visible!==false) ?? game.scenes?.active;
   if (!meatspace) return;
   const body = runnerLeft ? meatspace.tokens.find(token => token.uuid === previous.bodyUuid) : undefined;
   void view(meatspace,body?.id ?? undefined).catch(report);
@@ -240,7 +242,7 @@ function updateNetView() {
 
 async function jackIn(net: Scene, body: TokenDocument, ap?: TokenDocument, stealth=false) {
   if (await runCommand(net, stealth ? "joinStealth" : "join", body, ap)===false) return;
-  const runner = runnersFor(net).find(member=>member.bodyUuid===body.uuid && member.userId===game.user?.id);
+  const runner = runnersFor(net).find(member=>member.bodyUuid===body.uuid);
   await view(net, runner?.avatarId);
 }
 
@@ -254,7 +256,7 @@ async function enterArchitecture(entries: EntryPoint[], stealth=false) {
   const choices = new Map(entries.map((entry,index)=>{
     const point=entry.accessPoint;
     const name=point && (game.user?.isGM || accessPointData(point)?.showName ? point.name : "Access Point "+(index+1));
-    return [String(index),[entry.netScene.name,entry.body.name,name].filter(Boolean).join(" - ")];
+    return [String(index),[networkName(entry.netScene),entry.body.name,name].filter(Boolean).join(" - ")];
   }));
   picker(content,"entry","Runner and access point",choices,"0");
   const label=stealth ? "Jack In (Stealth)" : "Jack In";
@@ -273,12 +275,12 @@ export type InterfaceAction = {label:string; icon:string; reason?:string; action
 
 const reachableEntry = (entry: EntryPoint) => !entry.blockedSight && !entry.outOfRange;
 
-function jackInActions(net: Scene, entries: EntryPoint[], destination=""): [InterfaceAction] | [InterfaceAction, InterfaceAction] {
+function jackInActions(net: Scene, entries: EntryPoint[], destination="",unavailable="Select an eligible runner."): [InterfaceAction] | [InterfaceAction, InterfaceAction] {
   const reachable = entries.filter(reachableEntry);
   const blocked = reachable.length ? undefined : entries.some(point=>point.blockedSight) ? NO_AP_SIGHT
     : entries.some(point=>point.outOfRange) ? AP_OUT_OF_RANGE : undefined;
   const reason = !entryAllowed(net) ? "The GM has closed this architecture to Jack In."
-    : reachable.length ? undefined : blocked ?? (requiresAccessPoint(net) ? "No known Access Point in range." : "Select an eligible runner.");
+    : reachable.length ? undefined : blocked ?? (requiresAccessPoint(net) ? "No known Access Point in range." : unavailable);
   const label = blocked === NO_AP_SIGHT ? NO_AP_SIGHT+destination
     : "Jack In"+destination+(blocked === AP_OUT_OF_RANGE ? " (out of range)" : "");
   const join = {label,icon:"fa-network-wired",reason,action:()=>enterArchitecture(reachable)};
@@ -299,14 +301,15 @@ function appendJackIn(parent: HTMLElement, net: Scene, entries: EntryPoint[]) {
 export function accessPointInterface(point: TokenDocument, user: User) {
   const scene = point.parent;
   if (!scene) return [];
-  const controlled = (canvas?.tokens?.controlled ?? []).map(token=>token.document);
+  const controlled = (canvas?.tokens?.controlled ?? []).map(token=>token.document)
+    .filter(body=>body.parent===scene && body!==point && !accessPointData(body)?.accessPoint);
   const assigned = scene.tokens.filter(token=>!!user.character && token.actorId===user.character.id);
   let blocked: ReturnType<typeof options> = [];
   function options(bodies: TokenDocument[]) {
     return bodies.flatMap(body=>accessPointOptions(body,user)
       .filter(entry=>entry.accessPoint===point).map(entry=>({...entry,body})));
   }
-  for (const bodies of [controlled,assigned,Array.from(scene.tokens)]) {
+  for (const bodies of controlled.length ? [controlled] : [assigned,Array.from(scene.tokens)]) {
     const entries = options(bodies);
     const reachable = entries.filter(reachableEntry);
     if (reachable.length) return jackInActions(reachable[0]!.netScene,reachable);
@@ -329,20 +332,42 @@ export function runnerInterface(body: TokenDocument): InterfaceAction[] {
     if (run) return [
       ...smithyOptions(body),
       {label:"View NetSpace",icon:"fa-network-wired",action:()=>view(scene,run.avatarId)},
-      {label:"Jack Out",icon:"fa-right-from-bracket",reason:jackOutReason(scene),action:()=>runCommand(scene,"out")},
-      {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",action:()=>runCommand(scene,"unsafeOut")},
+      {label:"Jack Out",icon:"fa-right-from-bracket",reason:jackOutReason(scene,run.id),action:()=>runCommand(scene,"out",body,undefined,undefined,run.id)},
+      {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",action:()=>runCommand(scene,"unsafeOut",body,undefined,undefined,run.id)},
     ];
   }
   if (!eligibleBody(body,user) || !body.parent) return [];
   const options = entryOptions(body,user);
   const jackInOptions = (game.scenes?.contents ?? []).filter(net=>
     linksFor(net)?.meatspaceSceneUuid===body.parent?.uuid && architectureDiscovered(net,user))
-    .flatMap(net=>jackInActions(net,options.filter(point=>point.netScene===net).map(point=>({...point,body})),` to ${net.name}`));
+    .flatMap(net=>jackInActions(net,options.filter(point=>point.netScene===net).map(point=>({...point,body})),` to ${networkName(net)}`));
   return [
     ...smithyOptions(body),
     {label:"Scanner",icon:"fa-satellite-dish",action:event=>rollInterfaceAbility(body.actor!,body,"scanner",event)},
     ...jackInOptions,
   ];
+}
+
+export function shortcutActions(net:Scene,physical:Scene,user:User):(InterfaceAction & {direct?:boolean})[] {
+  const members=runnersFor(net);
+  const selected=runFor(net);
+  const own=members.filter(member=>!member.resident && member.userId===user.id);
+  const runner=own.find(member=>member.id===selected?.id) ?? own[0];
+  if (runner) return [{direct:true,label:"View NetSpace",icon:"fa-network-wired",action:()=>view(net,runner.avatarId)}];
+  const player=members.some(member=>!member.netOwner && !game.users?.get(member.userId)?.isGM);
+  if (player && (user.isGM || visibleToPlayers(net))) {
+    return [{direct:true,label:"Spectate",icon:"fa-eye",action:()=>user.isGM ? view(net) : viewRun(net,user)}];
+  }
+  if (requiresAccessPoint(net)) return [];
+  const connected=new Set(Array.from(game.scenes ?? []).flatMap(scene=>runnersFor(scene).map(member=>member.bodyUuid)));
+  const bodies=bodiesOn(physical,user);
+  const available=bodies.filter(body=>!connected.has(body.uuid));
+  const entries=available.filter(body=>eligibleBody(body,user))
+    .map(body=>({body,netScene:net}));
+  const reason=!bodies.length ? "Select a runner you control on the Meatspace map."
+    : !available.length ? "Already connected to another architecture."
+    : !entries.length && available.length===1 ? entryBlockReason(available[0]!,user) : undefined;
+  return jackInActions(net,entries,"",reason);
 }
 
 async function viewRun(net: Scene, user: User) {
@@ -364,25 +389,28 @@ function showRun(parent: HTMLElement, net: Scene, here: Scene, user: User) {
   const isRunner = run.userId === user.id;
   const isWatcher = run.watchers.includes(user.id!);
   if (!user.isGM && !isRunner && !isWatcher) return;
-  for (const member of runnersFor(net)) {
+  const members=runnersFor(net);
+  const multiple=members.filter(member=>!member.resident && member.userId===user.id).length>1;
+  for (const member of members) {
+    if (member.netOwner && !user.isGM && member.userId!==user.id) continue;
     const name = net.tokens.get(member.avatarId)?.name ?? game.users?.get(member.userId)?.name ?? "Runner";
     message(parent, name + " · " + netActionLabel(net, member));
     if (user.isGM) button(parent,"End Run for "+name,()=>confirmEndRunner(net,member.id));
-  }
-  if (isRunner) {
-    const reason=jackOutReason(net);
-    const exit=button(parent,"Jack Out",()=>runCommand(net,"out"),!!reason);
+    if (member.userId!==user.id || member.resident) continue;
+    const reason=jackOutReason(net,member.id);
+    const suffix=multiple ? " · "+name : "";
+    const exit=button(parent,"Jack Out"+suffix,()=>runCommand(net,"out",undefined,undefined,undefined,member.id),!!reason);
     exit.title=reason;
-    button(parent,"Unsafe Jack Out",()=>runCommand(net,"unsafeOut"));
+    button(parent,"Unsafe Jack Out"+suffix,()=>runCommand(net,"unsafeOut",undefined,undefined,undefined,member.id));
+    if (multiple) button(parent,"View Runner"+suffix,()=>view(net,member.avatarId));
+    if (here.uuid !== linksFor(net)?.meatspaceSceneUuid) button(parent, "View Body"+suffix, () => {
+      const meatspace = findMeatspace(net);
+      return view(meatspace, meatspace.tokens.find(token => token.uuid === member.bodyUuid)?.id ?? undefined);
+    });
   }
-  if (isRunner && here.uuid !== linksFor(net)?.meatspaceSceneUuid) button(parent, "View Body", () => {
-    const meatspace = findMeatspace(net);
-    return view(meatspace, meatspace.tokens.find(token => token.uuid === run.bodyUuid)?.id ?? undefined);
-  });
   if (isWatcher && !isRunner) button(parent, "Stop Watching", async () => {
-    const meatspace = findMeatspace(net);
     await runCommand(net, "leaveWatch");
-    await view(meatspace);
+    updateNetView();
   });
 }
 
@@ -434,15 +462,17 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
     }
     if (hostUuid) {
       const meatspace = scenes.find(scene=>scene.uuid === hostUuid);
-      const connected = game.scenes?.some(net=>runnersFor(net).some(member=>member.userId === user.id));
-      const bodies = meatspace && !connected ? bodiesOn(meatspace,user) : [];
+      const connected = new Set((game.scenes?.contents ?? []).flatMap(net=>runnersFor(net).map(member=>member.bodyUuid)));
+      const bodies = meatspace ? bodiesOn(meatspace,user).filter(body=>!connected.has(body.uuid)) : [];
+      const showEntry=bodies.length>0 || !scenes.some(net=>runnersFor(net).some(member=>!member.resident && member.userId===user.id));
       const entries = user.isGM ? [] : bodies.flatMap(body=>entryOptions(body,user).map(entry=>({...entry,body})));
       const nets = (game.scenes?.contents ?? []).filter(net=>linksFor(net)?.meatspaceSceneUuid === hostUuid &&
         (runFor(net)?.userId===user.id || architectureDiscovered(net,user)));
       const cards = nets.map(net=>{
         const item = fromUuidSync(linksFor(net)!.architectureUuid);
-        const name = typeof item?.name === "string" ? item.name : net.name;
-        const image = item instanceof Item && item.img || net.thumb;
+        const network=networkFor(net);
+        const name = (!user.isGM && network?.publicName) || (typeof item?.name === "string" ? item.name : net.name);
+        const image = network?.logo || item instanceof Item && item.img || net.thumb;
         return {net,name,image};
       }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
       message(list, meatspace?.name ?? here?.name ?? "");
@@ -506,7 +536,7 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
             if (meatspace && (canvas?.scene ?? game.scenes?.viewed)?.id === net.id) await view(meatspace);
             await deleteNetArch(net,architectureUuid);
           });
-          if (!connected) {
+          if (showEntry) {
             let directButtons: HTMLButtonElement[] = [];
             const syncDirectEntry = () => {
               for (const control of directButtons) control.remove();
@@ -517,7 +547,7 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
             syncAdmission.push(syncDirectEntry);
           }
         }
-        if (!user.isGM && !connected) {
+        if (!user.isGM && showEntry) {
           appendJackIn(actions,net,entries.filter(entry=>entry.netScene.id === net.id));
         }
         if (!user.isGM && (visible || run?.userId === user.id)) {

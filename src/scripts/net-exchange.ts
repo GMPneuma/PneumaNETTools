@@ -58,10 +58,22 @@ function netScore(label:string, roll:NetRoll, kind:"attack"|"evade", won?:boolea
   return group;
 }
 
+function hideRollFormulas(body:HTMLElement) {
+  // Preserve the native roll markup for dice renderers and expandable details.
+  for (const formula of body.querySelectorAll<HTMLElement>(".dice-formula")) formula.hidden=true;
+  for (const heading of body.querySelectorAll(".rollcard-top")) {
+    const text=document.createTreeWalker(heading,NodeFilter.SHOW_TEXT);
+    for (let node=text.nextNode();node;node=text.nextNode()) {
+      node.textContent=node.textContent?.replace(/\s*\(\s*\d*d\d+(?:red)?(?:\s*[+-]\s*\d+)*\s*\)/gi,"") ?? "";
+    }
+  }
+}
+
 function renderScore(body:HTMLElement,label:string,roll:NetRoll,scope:string) {
   let total:HTMLElement|null=null;
   if (roll.html) {
     body.innerHTML=roll.html;
+    hideRollFormulas(body);
     // Scope CPR detail toggles to this roll in the combined chat message.
     for (const trigger of body.querySelectorAll("[data-visible-element]")) {
       const name=trigger.getAttribute("data-visible-element");
@@ -141,12 +153,14 @@ export function netDamageSection(rolls:readonly NetDamageRoll[]) {
       diceBlock.append(grid);
     } else if (roll.html) {
       diceBlock.innerHTML=roll.html;
+      hideRollFormulas(diceBlock);
       total=diceBlock.querySelector(".dice-total");
     } else {
       const dice=document.createElement("div");
       dice.className="dice-roll";
       const formula=document.createElement("div");
       formula.className="dice-formula";
+      formula.hidden=true;
       formula.textContent=roll.formula;
       total=document.createElement("div");
       total.className="dice-total";
@@ -242,7 +256,7 @@ export function exchangeContent(data:Omit<NetExchange,"messageId">, result?:Exch
 }
 
 export function netActionContent(title:string,detail:string,roll?:NetRoll,opponents:NetRoll[]=[],
-  damage:NetDamageRoll[]=[],breakdown?:string) {
+  damage:NetDamageRoll[]=[],breakdown?:string,check?:{dv:number;success:boolean}) {
   const card=document.createElement("div");
   card.className="pneuma-combat-message pneuma-resolution-card pnt-net-exchange";
   card.setAttribute("aria-label",title);
@@ -254,12 +268,26 @@ export function netActionContent(title:string,detail:string,roll?:NetRoll,oppone
     card.append(heading);
   }
   for (const [index,opponent] of opponents.entries()) card.append(netScore("Watcher "+(index+1),opponent,"evade",undefined,"watcher-"+index));
-  if (detail) {
+  if (detail || check) {
     const result=section("result","Result");
-    const text=document.createElement("p");
-    text.textContent=detail;
-    if (breakdown) text.title=breakdown;
-    result.body.append(text);
+    if (check) {
+      const status=document.createElement("strong");
+      status.className="pneuma-result-summary "+(check.success ? "pneuma-hit" : "pneuma-miss");
+      status.textContent=check.success ? "Success" : "Failure";
+      const outcome=document.createElement("p");
+      outcome.className="pneuma-combat-outcome";
+      const difficulty=document.createElement("span");
+      difficulty.className="pnt-check-dv";
+      difficulty.textContent=" (DV "+check.dv+")";
+      outcome.append(status,difficulty);
+      result.body.append(outcome);
+    }
+    if (breakdown) result.body.title=breakdown;
+    if (detail) {
+      const text=document.createElement("p");
+      text.textContent=detail;
+      result.body.append(text);
+    }
     card.append(result.group);
   }
   if (damage.length) card.append(netDamageSection(damage));
@@ -270,11 +298,15 @@ export async function openExchange(scene:Scene, runId:string, data:Omit<NetExcha
   const ice=data.activity.id.startsWith("ice-");
   const speaker=scene.tokens.get(ice ? data.activity.target! : data.speakerTokenId ?? "");
   const subject=!ice && data.activity.target ? scene.tokens.get(data.activity.target) : undefined;
+  const id=data.activity.id;
+  const action=id==="ice-ambush" ? "Ambush" : id==="ice-stealth" ? "Detection" : id==="ice-attack" ? "Attack" : data.title;
+  const defenseLabel=id==="ice-ambush" ? "Speed" : id==="ice-stealth" ? "Cloak" :
+    data.defense?.label ?? (id==="ice-attack" ? "Defense" : undefined);
   const message=await ChatMessage.create({
     content:exchangeContent(data),
     speaker:{scene:scene.id,token:speaker?.id,actor:speaker?.actorId,alias:data.attacker+" → "+data.target},
     ...(whisper ? {whisper} : {}),
-    flags:{[MODULE_ID]:{space:"netspace",header:{title:data.title,attackerName:data.attacker,defenderName:data.target,
+    flags:{[MODULE_ID]:{space:"netspace",header:{title:action,action,defenseLabel,attackerName:data.attacker,defenderName:data.target,
       ice:ice || data.automaticDefense,defender:subject?.uuid,defenderActor:defender?.uuid},exchange:{sceneId:scene.id,runId,defender: defender?.uuid ?? null,
       speed:data.activity.id==="ice-ambush",stealth:data.activity.id==="ice-stealth",automaticDefense:data.automaticDefense===true,
       ...(data.defense ? {defense:data.defense} : {})}}},
@@ -324,6 +356,8 @@ export function registerNetExchanges(send:(scene:Scene,runId:string,messageId:st
     const user=game.user;
     const scene=flag && game.scenes?.get(flag.sceneId);
     const root=html.querySelector(".pnt-net-exchange");
+    if (!root && (foundry.utils.getProperty(message,"flags."+MODULE_ID+".space")==="netspace" ||
+      foundry.utils.getProperty(message,"flags."+MODULE_ID+".scan"))) hideRollFormulas(html);
     if (!root) return;
     root.querySelectorAll(".pnt-net-action,.pnt-net-exchange-actions,[data-pnt-action-section],[data-pneuma-opposed-control]").forEach(node=>node.remove());
     if (message.visible===false || message.isContentVisible===false || (message.blind && !user?.isGM)) return;

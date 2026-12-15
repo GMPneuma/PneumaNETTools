@@ -197,6 +197,17 @@ async function fixture(t, useCombat=true) {
     set roll(total){nextRoll=total;},set cancel(v){cancelRoll=v;},set afterRoll(callback){afterRoll=callback;}};
 }
 
+test("Jack In explains missing ownership, role and deck",async t=>{
+  const f=await fixture(t);
+  const {entryBlockReason}=await import("../dist/scripts/access.js");
+  assert.equal(entryBlockReason(f.body,f.runner),undefined);
+  assert.match(entryBlockReason(f.body,f.solo),/control/);
+  f.actor.items.delete(f.actor.getEquippedCyberdeck().id);
+  assert.match(entryBlockReason(f.body,f.runner),/Equip a cyberdeck/);
+  f.actor.system.roleInfo.activeNetRole=null;
+  assert.match(entryBlockReason(f.body,f.runner),/NET role/);
+});
+
 test("CombatTools EMP blocks entry and forces the equipped deck offline off turn",async t=>{
   const f=await fixture(t);
   const cards=[];
@@ -365,7 +376,12 @@ test("three clients share one meatspace turn, one native Backdoor roll per attem
   assert.equal(f.net.tiles.get("f").hidden,true);
   await assert.rejects(f.command(f.solo,"watch"),/visible to players/);
   await f.call(f.gm,"setPlayerVisibility",f.net,true);
+  f.ap.flags["pneuma-nettools"].discovery.revealed=false;
   await assert.rejects(f.command(f.solo,"watch"),/not visible/);
+  f.ap.flags["pneuma-nettools"].discovery.revealed=true;
+  await f.command(f.solo,"watch");
+  assert.equal(f.net.ownership.solo,2,"shared discovery allows spectators even when the AP is private");
+  await f.command(f.solo,"leaveWatch");
   f.ap.flags["pneuma-nettools"].discovery.public=true;
   await f.command(f.solo,"watch"); assert.deepEqual(f.run.watchers,["solo"]); assert.equal(f.net.ownership.solo,2);
   assert.deepEqual(await f.call(f.solo,"getCombatContext",f.net),expected);
@@ -377,13 +393,13 @@ test("three clients share one meatspace turn, one native Backdoor roll per attem
   f.roll=6; await f.command(f.runner,"backdoor"); assert.equal(f.remaining,1); assert.equal(f.run.opened,false);
   f.roll=7; await f.command(f.runner,"backdoor"); assert.equal(f.remaining,0); assert.equal(f.run.opened,true);
   assert.deepEqual(f.rolls,[6,7]); assert.equal(f.net.tiles.get("f").hidden,false);
-  assert.match(f.call(f.runner,"jackOutReason",f.net,f.actor),/available NET Action/);
+  assert.match(f.call(f.runner,"jackOutReason",f.net,id),/available NET Action/);
   await assert.rejects(f.command(f.runner,"out"),/No NET Actions/);
   f.combat.nextTurn();
   assert.equal(f.run.id,id);assert.equal(f.remaining,0);assert.equal(f.run.combatId,f.combat.id);
   await assert.rejects(f.command(f.runner,"out"),/runner's turn/);
   f.combat.nextTurn();assert.equal(f.remaining,3);
-  assert.equal(f.call(f.runner,"jackOutReason",f.net,f.actor),"");
+  assert.equal(f.call(f.runner,"jackOutReason",f.net,id),"");
   await f.command(f.runner,"out");
   assert.equal(f.run,null);assert.equal(f.net.tokens.size,0);
   assert.equal(f.net.ownership.solo,1);
@@ -721,10 +737,20 @@ test("generated maps allow contextual checks, block locked routes and share the 
   f.arch.system.floors[1].dv="15";
   await act(f.runner,"eye-dee","file");
   assert.deepEqual(ledger.ownership,{default:-1,solo:1},"failed Eye-Dee grants no access");
+  assert.match(cards.at(-1).content,/Failure/);
+  assert.equal(cards.at(-1).flags["pneuma-nettools"].header.defenseLabel,"DV 15");
   assert.equal(f.run.session.files,undefined);
   f.combat.nextTurn();f.combat.nextTurn();
   f.arch.system.floors[1].dv="6";
-  await act(f.runner,"eye-dee","file");
+  const {readArchitecture,buildLayout}=await import("../dist/scripts/architecture-model.js");
+  write(f.net,ns+"builtLayout",buildLayout(f.arch.uuid,readArchitecture(f.arch)));
+  f.arch.system.floors[1].dv="15";
+  flag(f.arch,ns+"architecture").floors[0].slots[0].properties.journalPageUuid="JournalEntry.records.JournalEntryPage.other";
+  await f.call(f.gm,"runActivity",f.net,{id:"eye-dee",target:"file"},f.run.id);
+  assert.match(cards.at(-1).content,/Success.*Identified Payroll/);
+  assert.doesNotMatch(cards.at(-1).content,/\d+ vs \d+/);
+  assert.equal(cards.at(-1).flags["pneuma-nettools"].header.defenseLabel,"DV 6");
+  assert.deepEqual(f.run.session.files,[{id:"file",title:"Payroll",journalPageUuid}]);
   assert.deepEqual(ledger.ownership,{default:-1,solo:1,runner:2});
   assert.deepEqual(journal.ownership,{default:0});
   assert.deepEqual(sibling.ownership,{default:-1});
@@ -785,6 +811,8 @@ test("generated maps allow contextual checks, block locked routes and share the 
   const card=game.messages.get(pending.messageId);
   assert.equal(card.flags["pneuma-nettools"].space,"netspace");
   assert.equal(card.flags["pneuma-nettools"].header.title,"Zap");
+  assert.equal(card.flags["pneuma-nettools"].header.action,"Zap");
+  assert.equal(card.flags["pneuma-nettools"].header.defenseLabel,"DEF");
   assert.equal(card.flags["pneuma-nettools"].pendingDamage.defense.total,8,"Black ICE rolls its own DEF without attacker Luck or modifiers");
   assert.match(card.content,/Attack.*19.*Defense.*8.*Hit/);
   assert.doesNotMatch(card.content,/Waiting for damage/);
@@ -805,6 +833,7 @@ test("generated maps allow contextual checks, block locked routes and share the 
   assert.equal(foe.actor.system.stats.rez.value,3);
   assert.match(game.messages.get(pending.messageId).content,/Attack.*19.*Defense.*8.*Hit/);
   assert.match(game.messages.get(pending.messageId).content,/REZ Damage.*1d6.*3/);
+  assert.match(card.content,/lost 3 REZ/);
   assert.doesNotMatch(card.content,/Application result|REZ 6|REZ remaining|\(success\)/);
   assert.equal(f.remaining,1);
   await assert.rejects(f.call(f.solo,"respondToNetAttack",f.net,f.run.id,pending.messageId,false),/no longer pending/);
@@ -1002,6 +1031,8 @@ test("lying-in-wait ICE rolls Speed once, joins first, pursues and rolls one att
   await f.call(f.runner,"respondToNetAttack",f.net,f.run.id,cards[0].id,false);
   assert.equal(f.actor.system.stats.luck.value,2);
   assert.match(cards[0].content,/Runner Speed.*13/);
+  const header=cards[0].flags["pneuma-nettools"].header;
+  assert.deepEqual([header.title,header.action,header.defenseLabel],["Ambush","Ambush","Speed"]);
   assert.equal(f.combat.combatant,f.row,"a reactive ambush cannot end the runner's turn");
   assert.doesNotMatch(cards[0].content,/Brain Damage/);
   assert.equal(preMove(f.runner,500),undefined,"resolving the check unlocks floor movement");
@@ -1046,6 +1077,7 @@ test("lying-in-wait ICE rolls Speed once, joins first, pursues and rolls one att
   assert.equal(f.actor.system.derivedStats.hp.value,19);
   assert.equal(f.actor.system.stats.hp,undefined);
   assert.match(cards[1].content,/Brain Damage.*1d6.*2/);
+  assert.match(cards[1].content,/lost 1 HP/);
   assert.equal(f.actor.effects[0].flags["pneuma-nettools"].netEffect.actions.amount,-1);
 
   assert.equal(f.combat.combatant,f.row,"applied damage and effects end the ICE turn");
@@ -1284,14 +1316,12 @@ for (const [mode,title] of [
     get outerHTML(){return "<p>"+this.textContent+this.children.map(child=>child.outerHTML).join("")+"</p>";}};}};
   game.messages=new Collection();
   globalThis.ChatMessage={create:async data=>{
-    const card={...data,author:f.gm,id:"new-ice-card-"+cards.length,update:documentUpdate};
-    cards.push(card);game.messages.set(card.id,card);return card;
+    const card={...data,author:game.user,id:"new-ice-card-"+game.messages.size,update:documentUpdate};
+    if (!flag(card,ns+"initiativeRequest")) cards.push(card);
+    game.messages.set(card.id,card);return card;
   }};
   foundry.applications.api.DialogV2.wait=async config=>{
-    if (config.window.title==="Roll Initiative") {
-      calls.push(["prompt",game.user.id]);
-      return "confirm";
-    }
+    assert.notEqual(config.window.title,"Roll Initiative");
     return {modifier:0,luck:0};
   };
   await f.call(f.gm,"registerBlackICE");
@@ -1324,8 +1354,38 @@ for (const [mode,title] of [
   assert.equal(fight.combatants.get("body-row").initiative,null);
   f.emitLocal(f.solo,"updateCombat",fight,{});
   f.emitLocal(f.runner,"updateCombat",fight,{});
+  f.emitLocal(f.runner,"updateCombat",fight,{});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls,[["prompt",f.runner.id],["initiative",f.runner.id,["body-row"]]]);
+  const requests=game.messages.filter(card=>flag(card,ns+"initiativeRequest")===fight.id);
+  assert.equal(requests.length,1);
+  assert.deepEqual(requests[0].whisper,[f.runner.id]);
+  assert.match(requests[0].content,/Roll Initiative/);
+  assert.equal(flag(requests[0],ns+"initiativeRun"),f.run.id);
+  if (mode==="reuse") {
+    const member=f.net.flags["pneuma-nettools"].run.members[0];
+    const original=member.id;
+    member.id="later-connection";
+    f.emitLocal(f.runner,"updateCombat",fight,{});
+    f.emitLocal(f.runner,"updateCombat",fight,{});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(game.messages.filter(card=>flag(card,ns+"initiativeRun")===member.id).length,1);
+    const stale={};
+    f.emitLocal(f.runner,"renderChatMessageHTML",requests[0],{querySelector:()=>stale});
+    assert.equal(stale.disabled,true);
+    await as(f.runner,()=>stale.onclick());
+    member.id=original;
+  }
+  assert.deepEqual(calls,[]);
+  const button={disabled:true};
+  const html={querySelector:()=>button};
+  f.emitLocal(f.solo,"renderChatMessageHTML",requests[0],html);
+  assert.equal(button.onclick,undefined);
+  f.emitLocal(f.runner,"renderChatMessageHTML",requests[0],html);
+  assert.equal(button.disabled,false);
+  await as(f.runner,()=>button.onclick());
+  assert.equal(button.disabled,true);
+  await as(f.runner,()=>button.onclick());
+  assert.deepEqual(calls,[["initiative",f.runner.id,["body-row"]]]);
   await f.emitNetHook("updateCombatant",fight.combatants.get("body-row"),{initiative:13});
   assert.equal(fight.started,true);
   assert.equal(fight.round,1);
@@ -1444,6 +1504,8 @@ for (const mode of ["turns","checks"]) test("GM sets Virus "+mode+" at Root and 
   }
   assert.equal(f.run.virus,undefined);
   assert.match(cards.at(-1).content,/Virus installed/);
+  assert.equal(cards.at(-1).flags["pneuma-nettools"].header.action,"Virus");
+  assert.doesNotMatch(cards.at(-1).content,/Interface \d+ vs/);
   await f.command(f.runner,"out");
   assert.equal(flag(f.net,ns+"viruses")[0].name,"Access logs");
 });
@@ -1587,7 +1649,7 @@ test("two runners keep independent turns and a shared architecture until the las
 
 test("confirmed unlink jacks out every runner even when the architecture was deleted",async t=>{
   const f=await fixture(t,false);
-  const secondBody={...f.body,id:"solo",uuid:"Scene.meat.Token.solo",actor:{
+  const secondBody={...f.body,id:"solo",uuid:"Scene.meat.Token.solo",actorId:"solo",actor:{
     id:"solo",uuid:"Actor.solo",items:f.actor.items,system:f.actor.system,getEquippedCyberdeck:f.actor.getEquippedCyberdeck,
     testUserPermission:user=>user.isGM || user===f.solo,
   }};
@@ -1770,6 +1832,265 @@ async function controlFixture(t){
   return f;
 }
 
+function addRunnerBody(f,id="solo",controller=f.gm) {
+  const actor={id,uuid:"Actor."+id,items:f.actor.items,system:structuredClone(f.actor.system),
+    getEquippedCyberdeck:f.actor.getEquippedCyberdeck,testUserPermission:user=>user.isGM || user===controller};
+  const body={...f.body,id,actor,actorId:id,uuid:"Scene.meat.Token."+id,flags:{}};
+  game.actors.set(id,actor);
+  f.meat.tokens.set(id,body);
+  f.ap.flags["pneuma-nettools"].discovery.public=true;
+  if(id==="solo")f.combat.combatants.get("soloRow").token=body;
+  return body;
+}
+
+async function ownerFixture(t) {
+  const f=await controlFixture(t);
+  const ns="flags.pneuma-nettools.";
+  const deck={...f.actor.getEquippedCyberdeck(),createRoll:()=>({resultTotal:11,async roll(){}})};
+  const actor={id:"guard",uuid:"Actor.guard",name:"Guard",items:new Collection([...f.actor.items]),
+    system:structuredClone(f.actor.system),testUserPermission:user=>user.isGM,getEquippedCyberdeck:()=>deck};
+  actor.items.set(deck.id,deck);
+  game.actors.set(actor.id,actor);
+  const token={id:"guard",uuid:"Scene.net.Token.guard",name:"Guard",parent:f.net,actorId:actor.id,actor,actorLink:false,
+    x:250,y:100,width:1,height:1,flags:{},get _source(){return this;},getCenterPoint:tokenCenter,update:documentUpdate};
+  f.net.tokens.set(token.id,token);
+  f.combat.turns=[f.row];
+  f.combat.createEmbeddedDocuments=async(_,docs)=>docs.map(d=>{
+    const token=f.net.tokens.get(d.tokenId);
+    const row={...d,id:"row-"+token.id,token,actor:token.actor,update:documentUpdate};
+    f.combat.combatants.set(row.id,row);
+    f.combat.turns.push(row);
+    return row;
+  });
+  f.combat.deleteEmbeddedDocuments=async(_,ids)=>{for(const id of ids)f.combat.combatants.delete(id);};
+  write(f.net,ns+"ownerActorIds",[actor.id]);
+  token.updateSource=data=>Object.assign(token,data);
+  f.emitLocal(f.gm,"preCreateToken",token);
+  assert.equal(token.actorLink,true);
+  return {f,token,actor,ns};
+}
+
+for (const waiting of [true,false]) test("additional runner joins NET initiative "+(waiting?"while waiting":"after start"),async t=>{
+  const f=await controlFixture(t);
+  const combat=f.combat;
+  const second=addRunnerBody(f);
+  combat.combatants.delete("soloRow");
+  await f.command(f.runner,"join",f.body,f.ap);
+  combat.flags={"pneuma-nettools":{iceEncounter:f.net.id,...(waiting?{iceInitiativePending:f.net.id}:{})}};
+  combat.turns=[f.row];
+  if (waiting) Object.assign(combat,{started:false,combatant:null,turn:null,round:0});
+  combat.createEmbeddedDocuments=async(_,data)=>data.map(d=>{
+    const row={...d,id:"added",token:second,actor:second.actor,initiative:null,update:documentUpdate};
+    combat.combatants.set(row.id,row);
+    combat.turns.push(row);
+    return row;
+  });
+  combat.rollInitiative=async ids=>{assert.deepEqual(ids,["added"]);combat.combatants.get("added").initiative=8;};
+  combat.deleteEmbeddedDocuments=async(_,ids)=>{for(const id of ids)combat.combatants.delete(id);};
+  await f.command(f.gm,"join",second,f.ap);
+  const joined=f.call(f.gm,"runFor",f.net);
+  assert.equal(joined.combatId,combat.id);
+  assert.equal(joined.combatantId,"added");
+  const row=combat.combatants.get("added");
+  assert.equal(row.initiative,waiting?null:8);
+  if(!waiting) {
+    assert.equal(combat.combatant,f.row);
+    combat.combatant=row;combat.turn=1;
+    assert.equal(f.call(f.gm,"remainingActions",f.net),2);
+  }
+  await f.call(f.gm,"endRunnerConnection",f.net,joined.id);
+  assert.equal(combat.combatants.has("added"),false);
+  assert.equal(f.run.userId,f.runner.id);
+});
+
+test("GM entry for a player grants the player control and prevents a second linked copy",async t=>{
+  const f=await controlFixture(t);
+  const copy={...f.body,id:"copy",uuid:"Scene.meat.Token.copy"};
+  f.meat.tokens.set(copy.id,copy);
+  await f.command(f.gm,"join",f.body,f.ap);
+  assert.equal(f.run.userId,f.runner.id);
+  assert.equal(f.net.ownership.runner,2);
+  await assert.rejects(f.command(f.gm,"join",copy,f.ap),/Jack out/);
+  await f.command(f.runner,"out");
+  assert.equal(f.run,null);
+  assert.equal(f.net.ownership.runner,undefined);
+});
+
+test("two GM bodies and a resident use selected, current-turn and explicit connections",async t=>{
+  const {f,token}=await ownerFixture(t);
+  f.actor.testUserPermission=user=>user.isGM;
+  const second=addRunnerBody(f);
+  await f.command(f.gm,"join",f.body,f.ap);
+  const first=f.call(f.gm,"runFor",f.net);
+  f.combat.nextTurn();
+  await f.command(f.gm,"join",second,f.ap);
+  const active=f.call(f.gm,"runFor",f.net);
+  assert.equal(active.bodyUuid,second.uuid);
+  assert.equal(f.call(f.gm,"remainingActions",f.net),2);
+  const old=globalThis.canvas;
+  t.after(()=>{globalThis.canvas=old;});
+  globalThis.canvas={tokens:{controlled:[{document:token}]}};
+  assert.equal(f.call(f.gm,"runFor",f.net).netOwner,true);
+  assert.equal(f.call(f.gm,"jackOutReason",f.net,active.id),"");
+  await f.command(f.gm,"out",second);
+  assert.deepEqual(f.call(f.gm,"runnersFor",f.net).map(r=>r.bodyUuid),[f.body.uuid,token.uuid]);
+  await assert.rejects(f.command(f.gm,"out",undefined,undefined,undefined,active.id),/run changed/i);
+  f.combat.nextTurn();
+  await f.command(f.gm,"out",undefined,undefined,undefined,first.id);
+  assert.equal(f.run,null);
+  assert.equal(f.net.tokens.get(token.id),token);
+});
+
+test("GM cannot end a party through one exit and departing targets release pending attacks",async t=>{
+  const f=await controlFixture(t);
+  const second=addRunnerBody(f,"solo",f.solo);
+  await f.command(f.runner,"join",f.body,f.ap);
+  const first=f.run;
+  f.combat.nextTurn();
+  await f.command(f.solo,"join",second,f.ap);
+  const other=f.call(f.solo,"runFor",f.net);
+  f.net.flags["pneuma-nettools"].run.members[1].session={exchange:{messageId:"card",activity:{id:"zap",target:first.avatarId}}};
+  await assert.rejects(f.command(f.solo,"out"),/pending NET attack/);
+  await assert.rejects(f.command(f.gm,"out"),/individual runner/);
+  await f.command(f.gm,"out",f.body);
+  assert.equal(f.run.id,other.id);
+  assert.equal(f.run.session.exchange,null);
+  await f.command(f.solo,"out");
+  assert.equal(f.run,null);
+});
+
+test("one player can leave one of two bodies without losing scene access",async t=>{
+  const f=await controlFixture(t);
+  const second=addRunnerBody(f,"solo",f.runner);
+  await f.command(f.runner,"join",f.body,f.ap);
+  f.combat.nextTurn();
+  await f.command(f.runner,"join",second,f.ap);
+  await f.command(f.runner,"out",second);
+  assert.equal(f.net.ownership.runner,2);
+  assert.equal(f.run.bodyUuid,f.body.uuid);
+  f.combat.nextTurn();
+  await f.command(f.runner,"out",f.body);
+  assert.equal(f.net.ownership.runner,undefined);
+});
+
+test("missing avatar during forced unsafe exit releases the connection and allows re-entry",async t=>{
+  const f=await controlFixture(t);
+  await f.command(f.runner,"join",f.body,f.ap);
+  f.net.flags["pneuma-nettools"].run.members[0].session={exchange:{messageId:"pending",activity:{id:"zap"}}};
+  f.body.x=2000;
+  await f.emitNetHook("updateToken",f.body,{x:f.body.x});
+  assert.equal(f.run.exiting,true);
+  const avatar=f.net.tokens.get(f.run.avatarId);
+  f.net.tokens.delete(avatar.id);
+  await f.emitNetHook("deleteToken",avatar);
+  assert.equal(f.run,null);
+  assert.equal(f.net.ownership.runner,undefined);
+  f.body.x=100;
+  await f.command(f.runner,"join",f.body,f.ap);
+  assert.notEqual(f.run.avatarId,avatar.id);
+});
+
+test("NetArch owners can defend together from the map and an unlinked Meatspace body",async t=>{
+  const {f,token,ns}=await ownerFixture(t);
+  const second={...token,id:"backup",uuid:"Scene.net.Token.backup",actorId:"reserve",actor:{...token.actor,id:"reserve"},
+    get _source(){return this;},flags:{}};
+  f.net.tokens.set(second.id,second);
+  const body=addRunnerBody(f);
+  body.actorLink=false;
+  write(f.net,ns+"ownerActorIds",[token.actorId,second.actorId,body.actorId]);
+  await f.command(f.runner,"join",f.body,f.ap);
+  const members=()=>f.call(f.gm,"runnersFor",f.net);
+  assert.deepEqual(members().filter(m=>m.resident).map(m=>m.avatarId),[token.id,second.id]);
+  f.combat.nextTurn();
+  await f.command(f.gm,"join",body,f.ap);
+  const defender=f.call(f.gm,"runFor",f.net);
+  assert.equal(defender.netOwner,true);
+  assert.equal(defender.resident,false);
+  assert.equal(defender.bodyUuid,body.uuid);
+  assert.equal(defender.combatantId,"soloRow");
+  const avatar=f.net.tokens.get(defender.avatarId);
+  assert.equal(flag(avatar,ns+"visitedFloors"),undefined);
+  const ice={id:"native",name:"Wisp",parent:f.net,x:100,y:100,width:1,height:1,update:documentUpdate,
+    get _source(){return this;},getCenterPoint:tokenCenter,actor:{type:"blackIce",system:{class:"antipersonnel",stats:{rez:{value:12}}}},
+    flags:{"pneuma-nettools":{generatedIce:{kind:"ice-wisp",floorId:"a"}}}};
+  f.net.tokens.set(ice.id,ice);
+  await f.call(f.gm,"enterIceFloor",avatar,true,true);
+  assert.equal(f.call(f.gm,"pursuingIce",ice,defender),false);
+  await f.command(f.gm,"out",body);
+  assert.equal(f.net.tokens.has(defender.avatarId),false);
+  assert.equal(members().length,3);
+  f.combat.nextTurn();
+  await f.command(f.runner,"out");
+  assert.equal(f.run,null);
+  assert.equal(f.net.tokens.get(token.id),token);
+  assert.equal(f.net.tokens.get(second.id),second);
+});
+
+test("NetArch owner joining first keeps its AP session until range loss and reveals no floors",async t=>{
+  const f=await controlFixture(t);
+  const ns="flags.pneuma-nettools.";
+  write(f.net,ns+"ownerActorIds",[f.body.actorId]);
+  await f.command(f.runner,"join",f.body,f.ap);
+  const owner=f.run;
+  assert.equal(owner.netOwner,true);
+  assert.deepEqual(flag(f.net,ns+"run.enteredFloors"),[]);
+  const other=addRunnerBody(f,"solo",f.solo);
+  f.combat.nextTurn();
+  await f.command(f.solo,"join",other,f.ap);
+  await f.command(f.solo,"out",other);
+  assert.equal(f.run.id,owner.id);
+  f.body.x=2000;
+  await f.emitNetHook("updateToken",f.body,{x:f.body.x});
+  assert.equal(f.run,null);
+  assert.equal(f.net.tokens.has(owner.avatarId),false);
+  assert.deepEqual(flag(f.net,ns+"ownerActorIds"),[f.body.actorId]);
+});
+
+test("NetArch owner uses a persistent world actor and only player ICE can ambush it",async t=>{
+  const {f,actor,token,ns}=await ownerFixture(t);
+  await f.command(f.runner,"join",f.body,f.ap);
+  const owner=f.call(f.gm,"runFor",f.net);
+  assert.equal(owner.netOwner,true);
+  assert.equal(owner.bodyUuid,token.uuid);
+  assert.equal(f.combat.combatants.get(owner.combatantId).sceneId,f.net.id);
+  f.combat.combatant=f.combat.combatants.get(owner.combatantId);
+  f.combat.turn=1;
+  linkedDevice(f);
+  await f.call(f.gm,"runActivity",f.net,{id:"control",target:"node"});
+  assert.equal(f.run.session.nodeControls[0].owner,owner.id);
+  assert.equal(f.call(f.gm,"remainingActions",f.net),2);
+  f.combat.combatant=f.row;
+  f.combat.turn=0;
+  const ice={id:"native",name:"Wisp",parent:f.net,x:100,y:100,width:1,height:1,update:documentUpdate,
+    get _source(){return this;},getCenterPoint:tokenCenter,actor:{type:"blackIce",system:{class:"antipersonnel",stats:{rez:{value:12}}}},
+    flags:{"pneuma-nettools":{generatedIce:{kind:"ice-wisp",floorId:"a"}}}};
+  f.net.tokens.set(ice.id,ice);
+  assert.equal(f.call(f.gm,"iceFloorMovementPending",f.net,owner,"a"),false);
+  await f.call(f.gm,"enterIceFloor",token,true,true);
+  assert.equal(f.call(f.gm,"pursuingIce",ice,owner),false);
+  const system="cyberpunk-red-core";
+  const item={id:"wisp",uuid:"Actor.runner.Item.wisp",name:"Wisp",type:"program",system:{class:"blackice",isRezzed:true},
+    flags:{[system]:{biTokenId:"hunter"}}};
+  f.actor.items.set(item.id,item);
+  f.actor.getEquippedCyberdeck().getInstalledItems=type=>type==="program"?[item]:[];
+  const hunter={...ice,id:"hunter",get _source(){return this;},
+    flags:{[system]:{sourceCyberdeckId:"deck",netrunnerTokenId:f.run.avatarId,programUUID:item.uuid}}};
+  f.net.tokens.set(hunter.id,hunter);
+  await f.call(f.gm,"enterIceFloor",token,true,true);
+  assert.equal(f.call(f.gm,"pursuingIce",hunter,owner),true);
+  write(token,ns+"iceStealthPassed",{floorId:"a",ids:["hunter"]});
+  write(token,ns+"stealthUserId",f.gm.id);
+  actor.system.hp=13;
+  await f.command(f.runner,"out");
+  assert.equal(f.run,null);
+  assert.equal(f.net.tokens.get(token.id),token);
+  assert.equal(flag(token,ns+"iceStealthPassed"),undefined);
+  assert.equal(flag(token,ns+"stealthUserId"),undefined);
+  assert.equal(actor.system.hp,13);
+  assert.deepEqual(flag(f.net,ns+"ownerActorIds"),[actor.id]);
+  assert.equal(f.combat.combatants.has(owner.combatantId),false);
+});
+
 function linkedDevice(f,ownership={default:0,runner:2}){
   const base={id:"device",ownership,async update(changes){documentUpdate.call(this,changes);},
     testUserPermission(user){return (ownership[user.id] ?? ownership.default)===3;}};
@@ -1777,6 +2098,21 @@ function linkedDevice(f,ownership={default:0,runner:2}){
   Object.assign(f.ap,{baseActor:base,actorId:base.id,actorLink:false,actor:{id:base.id}});
   return ownership;
 }
+
+test("GM targeting a Control Node spends the selected player's action and grants that player ownership",async t=>{
+  const f=await controlFixture(t);
+  const permissions=linkedDevice(f);
+  f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:11,async roll(){}});
+  await f.command(f.runner,"join",f.body,f.ap);
+  const action={id:"control",target:"node"};
+  await assert.rejects(f.call(f.solo,"runActivity",f.net,action,f.run.id),/Only the connected runner/);
+  await assert.rejects(f.call(f.gm,"runActivity",f.net,action),/Only the connected runner/);
+  const before=f.remaining;
+  await f.call(f.gm,"runActivity",f.net,action,f.run.id);
+  assert.equal(f.remaining,before-1);
+  assert.equal(permissions.runner,3);
+  assert.equal(permissions.gm,undefined);
+});
 
 for (const reason of ["manual unsafe","GM disconnect","out of range","EMP during an exchange"]) {
   test("Control releases linked actor on "+reason,async t=>{

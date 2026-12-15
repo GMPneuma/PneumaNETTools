@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 - 2026-12-14
+
+- Split the NetArch editor into Architecture, Defenders and Configuration tabs. Kept scene controls visible and added folder names to the Demon picker.
+- Separated Save from Rebuild. Each scene keeps its built floors, object DVs, File and Control Node links, and defenders until the GM rebuilds it. A Rebuild Required badge marks pending changes.
+- Added searchable NetArch Owners. Defenders can start on the map or jack in from Meatspace. Native Black ICE ignores owners. Player Black ICE can attack them.
+- Shared discovered floors between player runners and spectators. GMs can preview the player view by selecting a runner. Owner vision stays separate.
+- Updated Access Point discovery, multi-architecture shortcuts and Jack In explanations. Fixed runner selection, GM context menus, spectator returns and disconnect cleanup.
+- Added public network names, logos and private 80-column welcome terminals with ASCII art preview and optional typewriter playback.
+- Added runner-local playlists with shuffle, repeat and a per-player mute control.
+- Moved initiative prompts to private chat cards tied to each connection. Simplified roll labels and supplied attacker, action and target details for Visual Tools.
+- Restored File and Pathfinder links beneath NET Actions and corrected NetObject actor portraits. Protected built-in catalog entries from deletion.
+
 ## 0.4.3 - 2026-12-12
 
 - Fixed the File and Pathfinder discovery buttons beneath NET Actions. Clicking a button now opens the linked page directly in the journal sheet after checking the runner's Observer permission.

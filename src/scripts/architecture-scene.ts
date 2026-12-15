@@ -3,7 +3,7 @@ import { archiveBackground, archiveBackgrounds, backgroundChoices, meatspaceBack
 import { physicalScene } from "./access.js";
 import { exploredFog, seedNetExploration } from "./architecture-fog.js";
 import { floorPlan, roomDocuments } from "./architecture-rooms.js";
-import { validateDemons, inPlaceArchitectureUpdate, newFloorObject, readArchitecture, saveArchitecture } from "./architecture-model.js";
+import { buildLayout, validateDemons, newFloorObject, readArchitecture, saveArchitecture } from "./architecture-model.js";
 import { passageMovementUpdates, tokenRoom } from "./net-session.js";
 import { closeRun, linksFor, runFor } from "./run.js";
 import { prepareObstacle, releaseObstacle } from "./obstacle.js";
@@ -18,7 +18,6 @@ declare global {
 }
 
 const scope = "flags.pneuma-nettools.";
-const revisionPath = scope + "rebuildRevision";
 const MAX_NET_GRID_SIZE = 110;
 const DEFAULT_NET_WIDTH = 1320;
 const DEFAULT_NET_HEIGHT = 880;
@@ -80,7 +79,7 @@ export async function createArchitectureScene(item: Item, meatspace: Scene): Pro
   }]);
   if (!net) throw Error("The NET scene could not be created.");
   try {
-    await rebuildScene(net,item,String(get(item,revisionPath) ?? foundry.utils.randomID()),undefined,meatspace);
+    await rebuildScene(net,item,foundry.utils.randomID(),undefined,meatspace);
   } catch (error) {
     await net.delete();
     throw error;
@@ -93,6 +92,29 @@ export function hasExistingBackground(item: Item) {
 }
 
 const creatingTemplates = new Map<string,Promise<Actor>>();
+
+// An unlinked token has its own actor portrait. Never change the shared template.
+function objectPortrait(src:string|null|undefined) {
+  return src && /\.(?:apng|avif|bmp|gif|jpe?g|png|svg|tiff|webp)(?:[?#]|$)/i.test(src) ? src : undefined;
+}
+
+function missingObjectPortrait(token:TokenDocument) {
+  const template=get(token,scope+"generatedObject") ? "objectTemplate" :
+    get(token,scope+"generatedRoot") ? "rootTemplate" : undefined;
+  if (!template || token.actorLink || token.delta?.img || !token.baseActor || !get(token.baseActor,scope+template)) return;
+  const img=objectPortrait(token.texture.src);
+  if (img && token.baseActor.img!==img) return img;
+}
+
+async function restoreObjectPortraits(scene:Scene) {
+  for (const token of scene.tokens) {
+    if (!game.user?.isActiveGM) return;
+    const img=missingObjectPortrait(token);
+    if (!img) continue;
+    const actor=token.actor;
+    if (actor?.isToken && actor.img!==img) await actor.update({img});
+  }
+}
 
 async function netObjectActor(template: "rootTemplate" | "objectTemplate"): Promise<Actor> {
   const existing = game.actors?.find(actor => get(actor,scope+template) === true);
@@ -228,7 +250,7 @@ export async function rebuildScene(scene: Scene, item: Item, revision: string, p
       const ice = iceActors.get(placement.kind);
       const actor = ice ?? await netObjectActor("objectTemplate");
       const token = await actor.getTokenDocument({actorLink:false,width:1,height:1,x,y,
-        ...(ice ? {} : {name,texture:{src:art},hidden:false,disposition:CONST.TOKEN_DISPOSITIONS.NEUTRAL,sight:{enabled:false},light:{bright:0,dim:0}}),
+        ...(ice ? {} : {name,texture:{src:art},delta:{img:objectPortrait(art)},hidden:false,disposition:CONST.TOKEN_DISPOSITIONS.NEUTRAL,sight:{enabled:false},light:{bright:0,dim:0}}),
         ...(ice && (customName || placement.kind.startsWith("custom-")) ? {name:customName || name} : {}),
         ...(ice && customArt ? {texture:{src:customArt}} : {}),
         flags:{"pneuma-nettools":{[ice ? "generatedIce" : "generatedObject"]:placement}}} as TokenDocument.CreateData);
@@ -251,7 +273,7 @@ export async function rebuildScene(scene: Scene, item: Item, revision: string, p
       if (root) {
         const actor = await netObjectActor("rootTemplate");
         const token = await actor.getTokenDocument({name:"Root",actorLink:false,width:1,height:1,x:root.x,y:root.y,
-          texture:{src:root.art},hidden:false,disposition:CONST.TOKEN_DISPOSITIONS.NEUTRAL,sight:{enabled:false},light:{bright:0,dim:0},
+          texture:{src:root.art},delta:{img:objectPortrait(root.art)},hidden:false,disposition:CONST.TOKEN_DISPOSITIONS.NEUTRAL,sight:{enabled:false},light:{bright:0,dim:0},
           flags:{"pneuma-nettools":{generatedRoot:{kind:"root",floorId:root.floorId}}}} as TokenDocument.CreateData);
         tokenData.push(token.toObject());
       }
@@ -282,7 +304,8 @@ export async function rebuildScene(scene: Scene, item: Item, revision: string, p
       await seedNetExploration(scene,Array.from(game.users ?? []));
       const cleanup:RebuildCleanup={revision,Region:staleRegions,Token:oldTokens,Wall:oldWallIds,Tile:oldIds};
       await scene.update({[scope+"-=demonShared"]:null,[scope+"-=demonSessions"]:null,
-        [scope+"sourceArchitecture"]:item.uuid,[scope+"builtRevision"]:revision,[scope+"fullyExplored"]:true,
+        [scope+"sourceArchitecture"]:item.uuid,[scope+"builtRevision"]:revision,[scope+"builtLayout"]:buildLayout(item.uuid,draft),[scope+"fullyExplored"]:true,
+        [scope+"ownerActorIds"]:draft.ownerActorIds,
         [scope+"runMap"]:{rooms:mappedRooms,entryId,rootFloorId:root?.floorId,floorColor},[scope+"rebuildCleanup"]:cleanup});
     } catch (error) {
       if (regionUpdatesStarted) await regionDocuments.updateEmbeddedDocuments("Region",previousRegionShapes);
@@ -315,6 +338,11 @@ export function addTokenToNetFloor(token: TokenDocument): Promise<void> {
     const entry = catalogEntryForToken(token);
     if (!entry) throw Error("Match this token to an entry in the NET Object Catalog first.");
     const draft = readArchitecture(item);
+    const previousLayout=get(scene,scope+"builtLayout") as ReturnType<typeof buildLayout>|undefined;
+    const layout=previousLayout ? structuredClone(previousLayout) : buildLayout(item.uuid,draft);
+    const liveFloor=layout.floors.find(f=>f.id===floor.id || (f.depth===floor.depth && f.branch===floor.branch));
+    if (!liveFloor || layout.source!==item.uuid || liveFloor.objects.length>=3)
+      throw Error("Rebuild the scene before adding another object to this floor.");
     const savedFloor = draft.floors.find(candidate=>candidate.id===floor.id);
     if (!savedFloor) throw Error("The floor is missing from the saved architecture.");
     if (savedFloor.objects.length>=3) throw Error(`Floor ${savedFloor.depth}${savedFloor.branch.toUpperCase()} already has three objects.`);
@@ -324,14 +352,16 @@ export function addTokenToNetFloor(token: TokenDocument): Promise<void> {
     if (token.texture.src && token.texture.src!==entry.art) object.properties.artwork = token.texture.src;
     const ice = isIceEntry(entry);
     const marker = ice ? "generatedIce" : "generatedObject";
-    const placement = {kind:object.kind,floorId:floor.id,objectId:object.id,slot:savedFloor.objects.length};
+    const placement = {kind:object.kind,floorId:floor.id,objectId:object.id,slot:liveFloor.objects.length};
     savedFloor.objects.push(object);
+    liveFloor.objects.push(object);
     const previousLink = token.actorLink;
     const hadSight = token.sight.enabled;
     const run = runFor(scene);
     const baselinePath = scope+"run.baseline";
     const baseline = get(scene,baselinePath) as TokenDocument.CreateData[] | undefined;
     const originalWalls: {_id:string;move:WallDocument["move"]}[] = [];
+    let layoutChanged = false;
     let baselineChanged = false;
     try {
       await token.update({[scope+marker]:placement,actorLink:false,...(ice ? {} : {"sight.enabled":false})});
@@ -345,9 +375,12 @@ export function addTokenToNetFloor(token: TokenDocument): Promise<void> {
         originalWalls.push(...walls.map(({_id})=>({_id,move:scene.walls.get(_id)!.move})));
         if (walls.length) await scene.updateEmbeddedDocuments("Wall",walls);
       }
-      await saveArchitecture(item,draft,{inPlace:true});
+      await scene.update({[scope+"builtLayout"]:layout});
+      layoutChanged=true;
+      await saveArchitecture(item,draft);
     } catch (error) {
       const rollback = await Promise.allSettled([
+        layoutChanged ? scene.update(previousLayout ? {[scope+"builtLayout"]:previousLayout} : {[scope+"-=builtLayout"]:null}) : undefined,
         originalWalls.length ? scene.updateEmbeddedDocuments("Wall",originalWalls) : undefined,
         baselineChanged ? scene.update(baseline ? {[baselinePath]:baseline} : {[scope+"run.-=baseline"]:null}) : undefined,
         token.update({[scope+"-="+marker]:null,actorLink:previousLink,...(ice ? {} : {"sight.enabled":hadSight})})
@@ -363,51 +396,27 @@ export function rebuildNetSpaceScene(scene: Scene, item: Item, progress?: Rebuil
   progress?.(`Waiting to rebuild ${scene.name}…`);
   return onGMQueue(async () => {
     if (!architectureScenes(item).includes(scene)) throw Error("The scene is no longer linked to this architecture.");
-    const revision = get(item, revisionPath) ?? get(scene,scope+"rebuildCleanup.revision");
-    await rebuildScene(scene, item, typeof revision === "string" ? revision : foundry.utils.randomID(), progress);
+    await rebuildScene(scene, item, foundry.utils.randomID(), progress);
   },[item.uuid,...sceneResources(scene)]);
 }
 
-const rebuilds = new WeakMap<Item, {
-  revision: string;
-  work: Promise<void>;
-  message: string;
-  listeners: Set<RebuildProgress>;
-}>();
-export function rebuildAfterSave(item: Item, progress?: RebuildProgress): Promise<void> {
-  const revision = get(item, revisionPath);
-  if (!game.user?.isActiveGM || typeof revision !== "string") return Promise.resolve();
-  let pending = rebuilds.get(item);
-  if (pending?.revision !== revision) {
-    const job = {revision, message: "Waiting to rebuild linked scenes…", listeners: new Set<RebuildProgress>(),
-      work: onGMQueue(async () => {
-        if (revision !== get(item, revisionPath)) return;
-        const errors: string[] = [];
-        for (const scene of architectureScenes(item)) {
-          if (!get(scene,scope+"rebuildCleanup") && get(scene, scope+"builtRevision") === revision && get(scene, scope+"sourceArchitecture") === item.uuid) continue;
-          try {
-            await rebuildScene(scene, item, revision, message => {
-              job.message = message;
-              for (const listener of job.listeners) listener(message);
-            });
-          } catch (error) { errors.push(scene.name+" ("+String(error)+")"); }
-        }
-        if (errors.length) throw Error("NetArch saved. Could not rebuild "+errors.join(", ")+". Save again to retry.");
-      },[item.uuid,...architectureScenes(item).flatMap(sceneResources)]),
-    };
-    void job.work.catch(()=>{if (rebuilds.get(item)===job) rebuilds.delete(item);});
-    rebuilds.set(item,job);
-    pending = job;
+// Upgrade the old single token assignment without rebuilding an active run.
+export async function migrateNetOwners(scene:Scene,item:Item) {
+  const legacy=get(scene,scope+"ownerTokenId");
+  if (typeof legacy!=="string") return;
+  const actorId=scene.tokens.get(legacy)?.actorId;
+  if (!actorId) return;
+  const ids=readArchitecture(item).ownerActorIds;
+  if (!ids.includes(actorId)) {
+    ids.push(actorId);
+    const layout=get(item,scope+"architecture");
+    const changes=layout ? {[scope+"architecture.ownerActorIds"]:ids} :
+      {[scope+"architecture"]:{version:2,floors:[],rootId:null,ownerActorIds:ids}};
+    const options={render:false};
+    await item.update(changes,options);
+    if (!readArchitecture(item).ownerActorIds.includes(actorId)) throw Error("Could not migrate NetArch owner for "+item.name);
   }
-  if (!progress) return pending.work;
-  const {listeners, work, message} = pending;
-  listeners.add(progress);
-  progress(message);
-  return work.finally(() => { listeners.delete(progress); });
-}
-
-function schedule(item: Item) {
-  void rebuildAfterSave(item).catch(error => ui.notifications?.error(String(error)));
+  await scene.update({[scope+"ownerActorIds"]:ids,[scope+"-=ownerTokenId"]:null});
 }
 
 export function registerSceneRebuilds() {
@@ -419,7 +428,7 @@ export function registerSceneRebuilds() {
     // The replacement pass removes only generated documents and preserves GM decorations.
     prototype._removeAllTiles = async function() {};
     prototype._addTilesToScene = async function(this: Item & {scene:Scene}) {
-      const revision = String(get(this,revisionPath) ?? get(this.scene,scope+"rebuildCleanup.revision") ?? foundry.utils.randomID());
+      const revision = foundry.utils.randomID();
       const build = () => rebuildScene(this.scene,this,revision);
       if (game.user?.isActiveGM) await onGMQueue(build,[this.uuid,...sceneResources(this.scene)]);
       else await build();
@@ -443,22 +452,29 @@ export function registerSceneRebuilds() {
     for (const scene of game.scenes ?? []) if (get(scene,scope+"fullyExplored"))
       void onGMQueue(()=>seedNetExploration(scene,[user]),sceneResources(scene)).catch(error=>ui.notifications?.error(String(error)));
   });
-  Hooks.on("preUpdateItem", (item, changes, options) => {
-    if (String(item.type) !== "netarch" || get(options,inPlaceArchitectureUpdate) || get(changes, revisionPath)) return;
-    // A portrait update refreshes the native sheet without resetting an active NET run.
-    if ("img" in changes && Object.keys(changes).every(key=>["img","_id","_stats"].includes(key))) return;
-    foundry.utils.setProperty(changes, revisionPath, foundry.utils.randomID());
-  });
-  Hooks.on("updateItem", (item, changes) => {
-    if (String(item.type) === "netarch" && get(changes, revisionPath)) schedule(item);
-  });
   async function pending() {
     if (!game.user?.isActiveGM) return;
-    const uuids = new Set<string>();
     for (const scene of game.scenes ?? []) {
       const source = linksFor(scene)?.architectureUuid ?? get(scene, scope+"sourceArchitecture");
       if (typeof source !== "string" || !source) continue;
-      uuids.add(source);
+      if (scene.tokens.some(token=>!!missingObjectPortrait(token))) {
+        await onGMQueue(()=>restoreObjectPortraits(scene),sceneResources(scene))
+          .catch(error=>ui.notifications?.error(String(error)));
+      }
+      if (get(scene,scope+"ownerTokenId")) {
+        const item=await fromUuid(source);
+        if (item instanceof Item) await onGMQueue(()=>migrateNetOwners(scene,item),sceneResources(scene))
+          .catch(error=>ui.notifications?.error(String(error)));
+      }
+      // Preserve the current baseline on upgrade without resetting existing runs.
+      if (get(scene,scope+"runMap") && !get(scene,scope+"builtLayout")) {
+        await onGMQueue(async()=>{
+          if (get(scene,scope+"builtLayout") || (linksFor(scene)?.architectureUuid ?? get(scene,scope+"sourceArchitecture"))!==source) return;
+          const item=await fromUuid(source);
+          if (item instanceof Item && String(item.type)==="netarch")
+            await scene.update({[scope+"builtLayout"]:buildLayout(source,readArchitecture(item))});
+        },sceneResources(scene)).catch(error=>ui.notifications?.error(String(error)));
+      }
       if (get(scene,scope+"rebuildCleanup")) {
         const item=await fromUuid(source);
         if (item instanceof Item) await onGMQueue(async()=>{
@@ -473,10 +489,6 @@ export function registerSceneRebuilds() {
           await scene.update({tokenVision:true, fog:exploredFog, [scope+"fullyExplored"]:true});
         },sceneResources(scene));
       }
-    }
-    for (const uuid of uuids) {
-      const item = await fromUuid(uuid);
-      if (item instanceof Item && get(item, revisionPath)) schedule(item);
     }
   }
   const recover = () => pending().catch(error => ui.notifications?.error(String(error)));

@@ -4,11 +4,12 @@ import { canSeeAccessPoint } from "./access.js";
 import { accessPointInterface, confirmEndRunner, runnerInterface, type InterfaceAction } from "./interface.js";
 import { catalogEntryForToken, objectCatalog } from "./architecture-catalog.js";
 import { activityActionCost, adjacentRooms, avatarRoom, installedPrograms, mapFor, programProfile, rootObject, tokenObject, tokenRoom } from "./net-session.js";
-import { demonAction, demonStatus, grantNetActions, jackOutReason, linksFor, programActivationBlock, remainingActions, runActivity, runCommand } from "./run.js";
-import { nodeTurn, runnersFor } from "./run-party.js";
+import { demonAction, demonStatus, grantNetActions, jackOutReason, linksFor, programActivationBlock, remainingActions, runActivity, runCommand, runFor } from "./run.js";
+import { nodeTurn, runnersFor, isResidentToken, runnerBody } from "./run-party.js";
 import { netDefinitions } from "./reference-settings.js";
 import { passwordInfo } from "./obstacle.js";
 import { stealthPath } from "./net-stealth.js";
+import {netArtworkFilter,netTokenVisibility} from "./net-view.js";
 import { changesSeatFields } from "./netarch/changed-fields.js";
 
 declare module "fvtt-types/configuration" {
@@ -340,7 +341,7 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
   const actions:MenuAction[]=[];
   if (user.isActiveGM && !["runId","generatedDemon","generatedIce","generatedObject","generatedRoot"].some(flag=>get(token,flag))) {
     const floor=tokenRoom(scene,token);
-    if (floor?.regionId && catalogEntryForToken(token)) {
+    if (floor?.regionId && !isResidentToken(scene,token) && catalogEntryForToken(token)) {
       actions.push({label:"Add to NET Floor",icon:"fa-plus",gm:true,action:async()=>{
         const {addTokenToNetFloor}=await import("./architecture-scene.js");
         await addTokenToNetFloor(token);
@@ -350,7 +351,12 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
   }
   if(user.isGM)actions.push(...demonActions(token));
   const runners=runnersFor(scene);
-  const run=runners.find(member=>member.userId===user.id);
+  const selected=runFor(scene);
+  // runFor can fall back to another party member. Only act for an explicitly selected avatar.
+  const controlled=canvas?.tokens?.controlled;
+  const avatarDoc=controlled?.length===1 ? controlled[0]?.document : undefined;
+  const actingForPlayer=user.isGM && avatarDoc?.parent===scene && avatarDoc.id===selected?.avatarId && isNetTarget(token);
+  const run=selected?.userId===user.id || actingForPlayer ? selected : undefined;
   const avatar=runners.find(member=>member.avatarId===token.id);
   if (user.isGM && avatar && (avatar.userId!==user.id || avatar.combatId)) {
     actions.push({gm:true,label:"Grant NET Actions",icon:"fa-plus",action:()=>grantNetActions(scene,avatar.avatarId)});
@@ -361,7 +367,7 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
 
   const physical=game.scenes?.find(candidate=>candidate.uuid===linksFor(scene)?.meatspaceSceneUuid);
   const room=avatarRoom(scene,run);
-  const budget=remainingActions(scene);
+  const budget=remainingActions(scene,run.id);
   const root=rootObject(token);
   const objectMarker=tokenObject(token);
   const marker=root ?? objectMarker;
@@ -374,7 +380,7 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
     const definition=defs.find(entry=>entry.id===id);
     if (!definition?.mechanics) return;
     const cost=id==="virus" ? 1 : id==="activate-program" ? activityActionCost(id,program) : definition.mechanics.actionCost;
-    actions.push({label:label ?? definition.name,icon,action:()=>runActivity(scene,{id,target,program:program?.id ?? undefined,...(targetProgram ? {targetProgram} : {})}),
+    actions.push({label:label ?? definition.name,icon,action:()=>runActivity(scene,{id,target,program:program?.id ?? undefined,...(targetProgram ? {targetProgram} : {})},run.id),
       disabled:cost!==undefined && budget<cost,reason,
       category:!target && (id==="activate-program" || id==="deactivate-program") ? "programs" : "net"});
   };
@@ -386,7 +392,7 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
     for (const [id,kind,icon] of [["backdoor","password","fa-lock-open"],["eye-dee","file","fa-file"],
       ["control","controlnode","fa-microchip"],["virus","root","fa-bug"]] as const) {
       if (objectKind===kind && id==="backdoor" && passwordInfo(scene) && !run.opened) {
-        actions.push({label:"Backdoor",icon,disabled:budget<=0,action:()=>runCommand(scene,"backdoor")});
+        actions.push({label:"Backdoor",icon,disabled:budget<=0,action:()=>runCommand(scene,"backdoor",undefined,undefined,undefined,run.id)});
       } else if (objectKind===kind && id==="control") {
         const node=run.session?.nodeControls?.find(row=>row.id===target);
         const own=node?.owner===run.id;
@@ -401,19 +407,19 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
     if (String(token?.actor?.type)==="blackIce" || tag.startsWith("ice-") || objectKind==="blackice") add("slide","fa-person-running",target);
   }
   if (tag==="password" && !mapFor(scene) && passwordInfo(scene) && !run.opened) {
-    actions.push({label:"Backdoor",icon:"fa-lock-open",disabled:budget<=0,action:()=>runCommand(scene,"backdoor")});
+    actions.push({label:"Backdoor",icon:"fa-lock-open",disabled:budget<=0,action:()=>runCommand(scene,"backdoor",undefined,undefined,undefined,run.id)});
   }
   if (self) {
     add("pathfinder","fa-map");
-    const runner=physical?.tokens.find(doc=>doc.uuid===run.bodyUuid)?.actor;
+    const runner=runnerBody(scene,run,physical)?.actor;
     add("cloak","fa-user-secret",undefined,undefined,undefined,undefined,run.session?.used?.swiftyClean && gear(runner,"swifty") ? "Already used Swifty Clean this run." : undefined);
     if (room) for (const floor of adjacentRooms(scene,room)) {
       actions.push({label:floor.depth==null ? "Move to floor" : "Move to Floor "+floor.depth+(floor.branch?.toUpperCase() ?? ""),
-        icon:"fa-diagram-project",category:"movement",action:()=>runActivity(scene,{id:"move",target:floor.id})});
+        icon:"fa-diagram-project",category:"movement",action:()=>runActivity(scene,{id:"move",target:floor.id},run.id)});
     }
   }
   if (self || onSameFloor) {
-    const actor=physical?.tokens.find(doc=>doc.uuid===run.bodyUuid)?.actor;
+    const actor=runnerBody(scene,run,physical)?.actor;
     const programs=netDefinitions("programs");
     for (const item of installedPrograms(actor)) {
       const profile=programProfile(item,programs);
@@ -425,7 +431,7 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
           const id=foundry.utils.getProperty(item,"flags."+(game.system?.id??"cyberpunk-red-core")+".biTokenId");
           const deployed=typeof id==="string" && scene.tokens.get(id);
           if(deployed && !get(deployed,"iceEngagement") && tokenRoom(scene,deployed)?.id===room?.id)
-            actions.push({label:"Direct "+item.name,icon:"fa-bolt",category:"net",action:()=>runActivity(scene,{id:"direct-ice",target,program:item.id!})});
+            actions.push({label:"Direct "+item.name,icon:"fa-bolt",category:"net",action:()=>runActivity(scene,{id:"direct-ice",target,program:item.id!},run.id)});
         }
         if (self) add("deactivate-program","fa-eject",undefined,item,"Derez "+item.name);
         continue;
@@ -445,10 +451,10 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
       } else if (self && programClass!=="Attacker") add("activate-program","pnt-rez-glyph",undefined,item,"Rez "+item.name,undefined,reason);
     }
   }
-  if (self) actions.push(
+  if (self && !run.resident) actions.push(
     {label:"View Body",icon:"fa-person",category:"movement",disabled:!physical,action:async()=>physical?.view()},
-    {label:"Jack Out",icon:"fa-right-from-bracket",category:"movement",reason:jackOutReason(scene),action:()=>runCommand(scene,"out")},
-    {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",category:"movement",action:()=>runCommand(scene,"unsafeOut")},
+    {label:"Jack Out",icon:"fa-right-from-bracket",category:"movement",reason:jackOutReason(scene,run.id),action:()=>runCommand(scene,"out",undefined,undefined,undefined,run.id)},
+    {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",category:"movement",action:()=>runCommand(scene,"unsafeOut",undefined,undefined,undefined,run.id)},
   );
   return actions;
 }
@@ -480,7 +486,17 @@ export function configureNetTokenControls() {
     override get isVisible() {
       const runner=foundry.utils.getProperty(this.document,stealthPath);
       if (typeof runner==="string" && !game.user?.isGM && runner!==game.user?.id) return false;
-      return super.isVisible;
+      const shared=netTokenVisibility(this.document);
+      if (shared===false) {
+        this.detectionFilter=null;
+        return false;
+      }
+      if (super.isVisible) return true;
+      if (!shared) return false;
+      // A spectator may have no native vision source. Render the same artwork
+      // as the NET object detection mode over the scene's exploration mask.
+      this.detectionFilter=netArtworkFilter();
+      return true;
     }
 
     private canOpenAccessPointHud(event:TokenPointer) {
@@ -602,8 +618,8 @@ export function registerNetContext() {
       closeMenu();
       const hud=tokenHUD();
       if (hud?.element?.isConnected) void hud.close().catch(notify);
-      const run=runnersFor(scene).find(member=>member.userId===user.id);
-      const target=hits.find(isNetTarget) ?? hits[0] ?? scene.tokens.find(doc=>doc.id===run?.avatarId);
+      const run=runFor(scene);
+      const target=hits.find(isNetTarget) ?? hits.find(doc=>doc.id===run?.avatarId) ?? hits[0] ?? scene.tokens.find(doc=>doc.id===run?.avatarId);
       if (!target?.object) return;
       const actions=actionsFor(target,user);
       if (!actions.length) return;

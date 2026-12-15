@@ -32,7 +32,7 @@ export function netWatchers(scene:Scene, body:TokenDocument) {
     if (member?.bodyUuid===body.uuid) return [];
     const demon=String(token.actor.type).toLowerCase()==="demon";
     if (!demon && token.disposition===body.disposition && body.disposition>0) return [];
-    const actor=member ? physical?.tokens.find(candidate=>candidate.uuid===member.bodyUuid)?.actor : token.actor;
+    const actor=member && !member.resident ? physical?.tokens.find(candidate=>candidate.uuid===member.bodyUuid)?.actor : token.actor;
     if (!actor) return [];
     const raw=demon ? get(actor,"system.stats.interface") : undefined;
     const rank=demon ? Number(typeof raw==="object" && raw ? (raw as {value:number}).value : raw) : interfaceRank(actor);
@@ -61,5 +61,5 @@ export async function postStealthCheck(userId:string,title:string,hidden:boolean
   const content=netActionContent(title,hidden ? "Undetected" : "Detected",roll,opponents);
   const whisper=Array.from(game.users ?? []).filter(user=>user.id===userId || user.isGM).map(user=>user.id!);
   await ChatMessage.create({content,whisper,speaker:{actor:actor?.id,alias:actor?.name},
-    flags:{[MODULE_ID]:{space:"netspace",header:{title,attackerName:actor?.name}}}}).catch(console.error);
+    flags:{[MODULE_ID]:{space:"netspace",header:{title,action:title,attackerName:actor?.name}}}}).catch(console.error);
 }

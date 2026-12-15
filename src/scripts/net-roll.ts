@@ -145,7 +145,7 @@ export async function rollNetInitiative(combat:Combat, rows:Combatant[]) {
   for (const token of tokens) initiativeTokens.add(token);
   try {
     await combat.rollInitiative(rows.map(row=>row.id!),{updateTurn:false,messageOptions:{flags:{
-      "pneuma-nettools":{space:"netspace",header:{title:"Initiative"}}
+      "pneuma-nettools":{space:"netspace",header:{title:"Initiative",action:"Initiative"}}
     }}});
   } finally {
     for (const token of tokens) initiativeTokens.delete(token);

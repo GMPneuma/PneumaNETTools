@@ -19,13 +19,13 @@ export function wrapRollCards(chatClass: ScannerChatClass) {
     const context = scanContext(roll, canvas!.scene?.id);
     const result = wrapped(roll, ...args);
     if (isNetInitiativeCard(roll)) return Promise.resolve(result).then(async message=>{
-      if (message) await message.update({flags:{[MODULE_ID]:{space:"netspace",header:{title:"Initiative"}}}}).catch(console.error);
+      if (message) await message.update({flags:{[MODULE_ID]:{space:"netspace",header:{title:"Initiative",action:"Initiative"}}}}).catch(console.error);
       return message;
     });
     if (!context) return result;
     return Promise.resolve(result).then(async (message) => {
       if (!message) return message;
-      try { await message.setFlag(MODULE_ID, "scan", context); }
+      try { await message.update({flags:{[MODULE_ID]:{scan:context,space:"netspace",header:{title:"Scanner",action:"Scanner"}}}}); }
       catch (error) {
         console.error(`${MODULE_ID} | Could not attach Scanner controls`, error);
         ui.notifications?.warn("Scanner rolled, but AP controls could not open. The GM can open them from the token toolbar.");

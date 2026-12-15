@@ -1,9 +1,10 @@
-import { enteredNetFloors, hasNetPassages, mapFor, netObjectOnRevealedFloor, netPassage, netRevealUpdate, revealedNetFloors, roomBounds, tileFloor, tileObject, tokenObject, tokenRoom, visitedNetFloors } from "./net-session.js";
+import { mapFor, netObjectOnRevealedFloor, netPassage, netRevealUpdate, revealedNetFloors, roomBounds, tileFloor, tileObject, tokenObject, tokenRoom, visitedNetFloors } from "./net-session.js";
 import { MODULE_ID, onGMQueue, sceneResources } from "./run-channel.js";
-import { runnersFor, type NetRun } from "./run-party.js";
+import { isResidentToken, residentTokens, runnersFor, type NetRun } from "./run-party.js";
 import { changesSeatFields } from "./netarch/changed-fields.js";
 import { DEFAULT_FLOOR_COLOR } from "./architecture-backgrounds.js";
 import { passwordInfo } from "./obstacle.js";
+import {clearNetView,netArtworkFilter,netView,perceptionView,selectedRunner} from "./net-view.js";
 
 const scope = "flags." + MODULE_ID;
 const visitedPath = scope + ".visitedFloors";
@@ -11,9 +12,15 @@ const detectionId = MODULE_ID + ".revealedObjects";
 const get = (doc:object, path:string) => foundry.utils.getProperty(doc,path);
 const defaultFloorTint = Number.parseInt(DEFAULT_FLOOR_COLOR.slice(1),16);
 
+// Owner knowledge is local to the GM. Never write it to shared exploration.
+function ownerView(scene:Scene,token:TokenDocument) {
+  return !!game.user?.isGM && isResidentToken(scene,token);
+}
+
 function prepareNetObjectDetection(token: TokenDocument) {
   const scene = token.parent;
-  if (!scene || typeof get(token,scope+".runId")!=="string" || token.detectionModes.some(mode=>mode.id===detectionId)) return;
+  if (!scene || (typeof get(token,scope+".runId")!=="string" && !ownerView(scene,token)) ||
+      token.detectionModes.some(mode=>mode.id===detectionId)) return;
   const range = Math.ceil(Math.hypot(scene.width ?? 0,scene.height ?? 0)/scene.grid.size) * (scene.grid.distance || 1);
   token.detectionModes.push({id:detectionId,enabled:true,range});
 }
@@ -21,11 +28,9 @@ function prepareNetObjectDetection(token: TokenDocument) {
 export function registerNetObjectDetection() {
   const {DetectionMode} = foundry.canvas.perception;
   class NetObjectDetection extends DetectionMode {
-    private static artworkFilter?: PIXI.Filter;
-
     static override getDetectionFilter() {
       // Use Foundry's detection rendering pass with the original token colors.
-      return this.artworkFilter ??= new PIXI.Filter();
+      return netArtworkFilter();
     }
 
     protected override _canDetect(...args: Parameters<InstanceType<typeof DetectionMode>["_canDetect"]>) {
@@ -35,10 +40,11 @@ export function registerNetObjectDetection() {
       const scene = origin.document.parent;
       const user = game.user;
       if (!scene || !user || target.document.parent!==scene || target.document.hidden || !super._canDetect(...args)) return false;
-      const runs = runnersFor(scene);
-      if (!runs.some(run=>run.avatarId===origin.document.id)) return false;
-      const authorized = runs.some(run=>run.userId===user.id) || runs[0]?.watchers.includes(user.id!);
-      return !!authorized && netObjectOnRevealedFloor(scene,target.document,revealedNetFloors(scene,runs));
+      const {full,runs,authorized,known}=perceptionView(scene);
+      if (full && (ownerView(scene,origin.document) || runs.some(run=>run.netOwner && run.avatarId===origin.document.id)))
+        return netObjectOnRevealedFloor(scene,target.document,"all");
+      if (!runs.some(run=>!run.netOwner && run.avatarId===origin.document.id)) return false;
+      return authorized && netObjectOnRevealedFloor(scene,target.document,known);
     }
   }
   const mode = new NetObjectDetection({
@@ -210,25 +216,17 @@ export function registerNetFloorDisplay() {
       refreshDefeatedArt();
       return clear();
     }
-    const runners = runnersFor(scene);
-    const run = runners.find(member=>member.userId===game.user?.id);
-    const avatar = run && scene.tokens.get(run.avatarId);
-    const current = avatar && tokenRoom(scene,avatar)?.id;
-    const known = new Set(avatar ? [...visitedNetFloors(avatar),...(run?.session?.scoutedFloors ?? [])] : []);
-    if (current) known.add(current);
-    const canViewReveals = !!(game.user?.isGM || run || (game.user && runners[0]?.watchers.includes(game.user.id!)));
-    const entered = canViewReveals ? enteredNetFloors(scene,runners) : new Set<string>();
+    const {runs:runners,full,authorized:canViewReveals,known,entered,current}=netView(scene);
     const map = mapFor(scene);
     if (map) {
-      const hideUnknown = !game.user?.isGM && hasNetPassages(scene);
-      const revealed = canViewReveals ? revealedNetFloors(scene,runners) : new Set<string>();
+      const hideUnknown = !full;
       // The seeded exploration mask covers the map, including any tiles drawn under the fog.
       for (const tile of scene.tiles ?? []) {
         if (!tileObject(tile)) continue;
         const floor = tileFloor(scene,tile);
         const mesh = tile.object?.mesh;
         if (!floor || !mesh) continue;
-        if (hideUnknown && !revealed.has(floor) && !known.has(floor)) {
+        if (hideUnknown && !known.has(floor)) {
           if (!concealed.has(mesh)) concealed.set(mesh,mesh.renderable);
           mesh.renderable = false;
         } else if (concealed.has(mesh)) {
@@ -268,7 +266,7 @@ export function registerNetFloorDisplay() {
     const grid = scene.grid.size;
     const color = map?.floorColor;
     const tint = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color) ? Number.parseInt(color.slice(1),16) : undefined;
-    const next = JSON.stringify([scene.id,run?.id,grid,tint,floors,markers]);
+    const next = JSON.stringify([scene.id,grid,tint,floors,markers]);
     if (outlines && !outlines.destroyed && labels && !labels.destroyed && signature===next) return;
     clear();
     const { PrimaryCanvasGroup } = foundry.canvas.groups;
@@ -301,7 +299,7 @@ export function registerNetFloorDisplay() {
     if (!scene || !game.user?.isActiveGM || typeof get(token,scope+".runId")!=="string") return;
     const run = runnersFor(scene).find(member=>member.avatarId===token.id);
     const floor = run && tokenRoom(scene,token);
-    if (!run || !floor?.regionId || visitedNetFloors(token).includes(floor.id)) return;
+    if (!run || run.netOwner || !floor?.regionId || visitedNetFloors(token).includes(floor.id)) return;
     void onGMQueue(async()=>{
       if (scene.tokens.get(run.avatarId)!==token || !runnersFor(scene).some(member=>member.id===run.id)) return;
       const visited = visitedNetFloors(token);
@@ -314,14 +312,26 @@ export function registerNetFloorDisplay() {
 
   function updateVision(scene:Scene, force=false) {
     if (!canvas?.ready || canvas.scene!==scene) return;
+    clearNetView();
+    const owners=game.user?.isGM ? residentTokens(scene) : [];
+    for (const owner of owners) prepareNetObjectDetection(owner);
     const runs=runnersFor(scene);
-    const state=JSON.stringify([scene.id,get(scene,scope+".links"),get(scene,scope+".playerListed"),
+    const focus=game.user?.isGM ? selectedRunner(scene,runs)?.id :
+      canvas.tokens?.controlled?.find(t=>runs.some(run=>run.netOwner && run.avatarId===t.document.id))?.document.id;
+    const state=JSON.stringify([scene.id,owners.map(o=>o.id),focus,get(scene,scope+".links"),get(scene,scope+".playerListed"),
       !!get(scene,scope+".visibility"),runs.map(run=>[run.avatarId,run.userId]),runs[0]?.watchers,
       [...revealedNetFloors(scene,runs)].sort()]);
     if (force || state!==visionState) canvas.perception.update({initializeVision:true});
     visionState=state;
   }
 
+  Hooks.on("controlToken",token=>{
+    const scene=token.document.parent;
+    if (!scene || scene!==canvas?.scene || !mapFor(scene)) return;
+    clearNetView();
+    schedule();
+    queueMicrotask(()=>updateVision(scene));
+  });
   Hooks.on("canvasReady",()=>{
     const scene = canvas?.scene;
     if (scene && (mapFor(scene) || get(scene,scope+".links"))) {
@@ -353,7 +363,7 @@ export function registerNetFloorDisplay() {
     const layout=changesSeatFields(changes,[scope+".runMap","grid.size"]);
     if (changesSeatFields(changes,["obstacle","run.opened","run.shared.unlocked","run.session.unlocked","run.shared.iceRez","run.session.iceRez"]
       .map(key=>scope+"."+key))) schedule();
-    if (!layout && !changesSeatFields(changes,["links","visibility","playerListed","run.avatarId","run.userId","run.watchers","run.members",
+    if (!layout && !changesSeatFields(changes,["links","visibility","playerListed","ownerActorIds","ownerTokenId","run.avatarId","run.userId","run.watchers","run.members",
       "run.revealedFloors","run.enteredFloors","run.session.scoutedFloors"].map(key=>scope+"."+key))) return;
     if (!visionState && !mapFor(scene) && !get(scene,scope+".links")) return;
     schedule();
@@ -377,8 +387,12 @@ export function registerNetFloorDisplay() {
     const scene = token.parent;
     if (scene===canvas?.scene && changesSeatFields(changes,["delta.system.stats.rez.value","actorId","actorLink"])) schedule();
     if (scene===canvas?.scene && changes.hidden!==undefined && tokenObject(token)) schedule();
-    if (!scene || typeof get(token,scope+".runId")!=="string") return;
+    if (!scene) return;
     const moved = changes.x!==undefined || changes.y!==undefined || changes.elevation!==undefined;
+    if (typeof get(token,scope+".runId")!=="string") {
+      if (moved && scene===canvas?.scene && ownerView(scene,token)) schedule();
+      return;
+    }
     const changedVisits = changesSeatFields(changes,[visitedPath]);
     if (scene===canvas?.scene && (moved || changedVisits)) {
       schedule();

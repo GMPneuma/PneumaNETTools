@@ -38,10 +38,13 @@ async function save(scene:Scene,run:NetRun,task:VirusTask,detail:string,roll?:Ne
       installedAt:game.time?.worldTime ?? 0,...(roll ? {check:roll.total} : {})}];
   }
   await scene.update(changes);
-  const result=detail+" "+task.completed+"/"+task.required+(task.dv ? " successes." : " turns.")+(done ? " Virus installed." : "");
-  await ChatMessage.create({content:netActionContent("Virus — "+task.name,result,roll),
+  const result=(detail ? detail+" " : "")+task.completed+"/"+task.required+(task.dv ? " successes." : " turns.")+(done ? " Virus installed." : "");
+  const check=roll && task.dv ? {dv:task.dv,success:roll.total>task.dv} : undefined;
+  const title="Virus — "+task.name;
+  await ChatMessage.create({content:netActionContent(title,result,roll,[],[],roll?.breakdown,check),
     speaker:ChatMessage.getSpeaker({token:scene.tokens.get(run.avatarId)}),
-    flags:{[MODULE_ID]:{space:"netspace"}}}).catch(console.error);
+    flags:{[MODULE_ID]:{space:"netspace",header:{title,action:"Virus",defenderName:"Root",
+      ...(check ? {defenseLabel:"DV "+check.dv} : {})}}}}).catch(console.error);
 }
 
 // Release the scene queue while the GM decides. The original player command
@@ -97,8 +100,7 @@ export async function progressVirus(scene:Scene,run:NetRun,task:VirusTask,combat
     if (roundKey(combat)!==lastRound || combat && combat.combatant?.id!==run.combatantId)
       throw Error("The turn changed. Try again on your turn.");
     const success=roll.total>dv;
-    await save(scene,run,{...task,lastRound,completed:task.completed+Number(success)},
-      "Interface "+roll.total+" vs DV "+dv+(success ? " succeeded." : " failed."),roll);
+    await save(scene,run,{...task,lastRound,completed:task.completed+Number(success)},"",roll);
   });
 }
 

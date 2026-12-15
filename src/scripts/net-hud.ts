@@ -1,12 +1,18 @@
-import { physicalScene } from "./access.js";
+import { identity, showWelcome } from "./welcome.js";
+import { musicMuted, selectedPlaylist, toggleMusic } from "./network-music.js";
+import { networkFor, networkName } from "./network.js";
+import { accessPointData, linksFor, physicalScene, revealedArchitectures } from "./access.js";
+import { changesSeatFields } from "./netarch/changed-fields.js";
+import { shortcutActions, view, type InterfaceAction } from "./interface.js";
 import { linkedPage } from "./journal-pages.js";
-import { getNetActionReadout, runFor, runActivity } from "./run.js";
+import { getNetActionReadout, runFor, runActivity, runnersFor } from "./run.js";
 
 const shortcutId="pneuma-nettools";
 type Shortcuts = {
   version:number;
   register(id:string,content:HTMLElement,options?:{after:string}):void;
   unregister(id:string):void;
+  subscribe?(listener:()=>void):()=>void;
   getPopupPosition?():{left:number;top:number}|undefined;
   subscribePopupLayout?(listener:()=>void):()=>void;
 };
@@ -16,71 +22,181 @@ function shortcutAPI() {
   return crew?.active && crew.api?.hudShortcuts?.version===1 ? crew.api.hudShortcuts : undefined;
 }
 
-function destination() {
-  const user=game.user;
-  if (!user?.id) return;
-  const net=game.scenes?.find(scene=>runFor(scene)?.userId===user.id);
-  const run=net && runFor(net);
-  const physical=net && physicalScene(net);
-  if (!net || !physical || !run) return;
-  const viewingNet=(canvas?.scene ?? game.scenes?.viewed)?.id===net.id;
-  const scene=viewingNet ? physical : net;
-  const token=viewingNet ? physical.tokens.find(token=>token.uuid===run.bodyUuid) : net.tokens.get(run.avatarId);
-  return {scene,token,viewingNet};
+function destinations() {
+  const current=canvas?.scene ?? game.scenes?.viewed;
+  if (!current || !game.user?.id) return [];
+  const physical=physicalScene(current);
+  if (physical) return [physical];
+  const discovered=revealedArchitectures(current);
+  if (!discovered.size) return [];
+  return Array.from(game.scenes ?? []).filter(scene=>{
+    const link=linksFor(scene);
+    return link?.meatspaceSceneUuid===current.uuid && discovered.has(link.architectureUuid);
+  }).sort((a,b)=>a.name.localeCompare(b.name));
 }
 
 export function registerNetHud() {
+  registerWelcome();
   registerNetActionHud();
   const button=document.createElement("button");
   button.type="button";
   button.className="pnt-net-hud-toggle";
-  const icon=document.createElement("i");
+  const icon=button.appendChild(document.createElement("i"));
   icon.setAttribute("aria-hidden","true");
-  button.append(icon);
+  const menu=document.createElement("div");
+  menu.id="pnt-scene-switch";
+  const list=document.createElement("div");
+  const options=document.createElement("div");
+  menu.append(list,options);
   let registered:Shortcuts|undefined;
+  let unsubscribe:(()=>void)|undefined;
   let switching=false;
+  let closeTimer=0;
+  function close() {
+    window.clearTimeout(closeTimer);
+    menu.remove();
+    button.setAttribute("aria-expanded","false");
+  }
   function refresh() {
-    const target=destination();
-    const api=target ? shortcutAPI() : undefined;
+    close();
+    const targets=destinations();
+    const api=targets.length ? shortcutAPI() : undefined;
     if (registered!==api) {
+      unsubscribe?.();
       registered?.unregister(shortcutId);
       registered=api;
-      if (api) {
-        api.register(shortcutId,button,{after:"pneuma-combattools"});
-      }
+      api?.register(shortcutId,button,{after:"pneuma-combattools"});
+      unsubscribe=api?.subscribe?.(refresh);
     }
-    if (!target) return;
-    const caption=target.viewingNet ? "Switch to Meatspace" : "Switch to NetSpace";
-    if (button.title!==caption) {
-      button.title=caption;
-      button.setAttribute("aria-label",caption);
-      icon.className="fa-solid "+(target.viewingNet ? "fa-person" : "fa-network-wired");
-    }
+    if (!targets.length) {button.remove();return;}
+    if (!button.isConnected) document.body.append(button);
+    const back=!!linksFor(canvas?.scene ?? game.scenes!.viewed!);
+    const caption=back ? "MeatSpace" : "NetSpace";
+    button.title=caption;
+    button.setAttribute("aria-label",caption);
+    icon.className="fa-solid "+(back ? "fa-person" : "fa-network-wired");
     button.disabled=switching;
   }
-
-  button.onclick=async event=>{
-    event.stopPropagation();
-    if (switching) return;
-    const target=destination();
-    if (!target) return;
+  async function execute(action:InterfaceAction) {
+    if (switching || action.reason) return;
     switching=true;
-    refresh();
-    try {
-      if (typeof await target.scene.view()==="number") throw Error("That scene could not be viewed.");
-      const token=target.token?.object;
-      if (token?.isOwner && token.isVisible) token.control({releaseOthers:true});
-    } catch (error) {
-      ui.notifications?.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      switching=false;
-      refresh();
+    close();
+    button.disabled=true;
+    try { await action.action(); }
+    catch (error) {ui.notifications?.error(error instanceof Error ? error.message : String(error));}
+    finally {switching=false;refresh();}
+  }
+  function position() {
+    const anchor=button.getBoundingClientRect();
+    const zoom=menu.currentCSSZoom || 1;
+    const bounds=menu.getBoundingClientRect();
+    menu.style.left=Math.max(4,Math.min(anchor.left,innerWidth-bounds.width-4))/zoom+"px";
+    menu.style.top=Math.max(4,anchor.bottom+bounds.height+4>innerHeight ? anchor.top-bounds.height : anchor.bottom)/zoom+"px";
+  }
+  function row(parent:HTMLElement,label:string,icon:string) {
+    const el=parent.appendChild(document.createElement("button"));
+    el.type="button";
+    el.appendChild(document.createElement("i")).className="fa-solid "+icon;
+    el.append(label);
+    return el;
+  }
+  function showActions(actions:InterfaceAction[]) {
+    options.replaceChildren();
+    const active=list.querySelector<HTMLElement>(".active");
+    options.style.marginTop=active ? Math.max(0,active.offsetTop-list.scrollTop-6)+"px" : "";
+    if (!actions.length) options.textContent="Jack in at an Access Point.";
+    for (const action of actions) {
+      const item=row(options,action.label,action.icon);
+      item.disabled=!!action.reason;
+      if (action.reason) item.title=action.reason;
+      item.onclick=()=>void execute(action);
     }
+    for (const reason of new Set(actions.map(action=>action.reason))) {
+      if (!reason) continue;
+      const note=document.createElement("small");
+      note.className="pnt-entry-reason";
+      note.textContent=reason;
+      options.append(note);
+    }
+    position();
+  }
+  function open(hover:boolean) {
+    const current=canvas?.scene ?? game.scenes?.viewed;
+    const targets=destinations();
+    const user=game.user;
+    const first=targets[0];
+    if (!user || switching || !current || !first || (hover && targets.length<2)) return;
+    if (linksFor(current)) {
+      const runner=runFor(current);
+      const body=runner?.userId===user.id ? first.tokens.find(token=>token.uuid===runner.bodyUuid) : undefined;
+      return void execute({label:"MeatSpace",icon:"fa-person",action:()=>view(first,body?.id ?? undefined)});
+    }
+    list.replaceChildren();
+    options.replaceChildren();
+    if (targets.length===1) {
+      const actions=shortcutActions(first,current,user);
+      const only=actions[0];
+      if (only?.direct) return void execute(only);
+      document.body.append(menu);
+      showActions(actions);
+    } else {
+      for (const net of targets) {
+        const choice=row(list,networkName(net),"fa-network-wired");
+        const select=()=>{
+          for (const child of list.children) child.classList.toggle("active",child===choice);
+          showActions(shortcutActions(net,current,user));
+        };
+        choice.onmouseenter=choice.onfocus=choice.onclick=select;
+      }
+      document.body.append(menu);
+      position();
+    }
+    button.setAttribute("aria-expanded","true");
+  }
+  button.onclick=event=>{event.stopPropagation();open(false);};
+  button.onmouseenter=()=>{window.clearTimeout(closeTimer);open(true);};
+  menu.onmouseenter=()=>window.clearTimeout(closeTimer);
+  button.onmouseleave=menu.onmouseleave=()=>{
+    if (list.childElementCount && menu.isConnected) closeTimer=window.setTimeout(close,300);
   };
+  document.addEventListener("pointerdown",event=>{
+    if (menu.isConnected && !event.composedPath().includes(menu) && !event.composedPath().includes(button)) close();
+  },true);
+  document.addEventListener("keydown",event=>{if (event.key==="Escape") close();});
+  window.addEventListener("resize",close);
   Hooks.once("ready",refresh);
-  Hooks.on("canvasReady",refresh);
-  Hooks.on("updateScene",refresh);
-  Hooks.on("deleteScene",refresh);
+  for (const hook of ["canvasReady","controlToken","createScene","updateScene","deleteScene"] as const) Hooks.on(hook,refresh);
+  for (const hook of ["createToken","deleteToken"] as const) Hooks.on(hook,(token:TokenDocument)=>{
+    if (token.parent===canvas?.scene && accessPointData(token)?.accessPoint) refresh();
+  });
+  Hooks.on("updateToken",(token:TokenDocument,changes:object)=>{
+    if (token.parent===canvas?.scene && changesSeatFields(changes,["flags.pneuma-nettools.discovery",
+      "flags.pneuma-nettools.accessPoint","flags.pneuma-nettools.netarch"])) refresh();
+  });
+}
+
+function registerWelcome() {
+  const known=new WeakMap<Scene,Set<string>>();
+  let current:{scene:Scene;id:string;popup:HTMLDialogElement}|undefined;
+  function sync(scene:Scene,initial=false) {
+    if (!scene || !linksFor(scene)) return;
+    const previous=known.get(scene);
+    const ids=new Set(runnersFor(scene).filter(run=>!run.resident && run.userId===game.user?.id).map(run=>run.id));
+    known.set(scene,ids);
+    if (current?.scene===scene && !ids.has(current.id)) current.popup.close();
+    if (initial) return;
+    const id=Array.from(ids).find(key=>!previous?.has(key));
+    if (!id) return;
+    const network=networkFor(scene);
+    if (!network?.welcome.trim()) return;
+    current?.popup.close();
+    const popup=showWelcome(network);
+    current={scene,id,popup};
+    popup.addEventListener("close",()=>{if (current?.popup===popup) current=undefined;},{once:true});
+  }
+  Hooks.once("ready",()=>{for (const scene of game.scenes ?? []) sync(scene,true);});
+  Hooks.on("updateScene",scene=>sync(scene));
+  Hooks.on("deleteScene",scene=>{if (current?.scene===scene) current.popup.close();});
 }
 
 function registerNetActionHud() {
@@ -88,7 +204,21 @@ function registerNetActionHud() {
   panel.id="pnt-net-action-hud";
   panel.setAttribute("aria-label","NET Actions");
   panel.innerHTML='<i class="fas fa-microchip" aria-hidden="true"></i><span>NET Actions</span>';
+  let heading=identity();
+  panel.prepend(heading);
+  let identityKey="";
   const value=panel.appendChild(document.createElement("output"));
+  const music=panel.appendChild(document.createElement("button"));
+  music.type="button";
+  music.className="pnt-music-toggle";
+  const speaker=music.appendChild(document.createElement("i"));
+  speaker.setAttribute("aria-hidden","true");
+  music.onclick=async()=>{
+    music.disabled=true;
+    try {await toggleMusic();}
+    catch (error) {ui.notifications?.warn(String(error));}
+    finally {music.disabled=false;schedule();}
+  };
   const notice=panel.appendChild(document.createElement("small"));
   notice.textContent="Resolve pending check";
   const details=panel.appendChild(document.createElement("div"));
@@ -142,12 +272,35 @@ function registerNetActionHud() {
     const run=scene && !demon && runFor(scene);
     const avatar=demon ?? (run && scene.tokens.get(run.avatarId));
     const readout=avatar && getNetActionReadout(avatar);
-    if (!readout) return detach();
+    const playlist=scene && selectedPlaylist();
+    if (!readout && !playlist) return detach();
+    panel.toggleAttribute("data-music-only",!readout);
+    panel.setAttribute("aria-label",readout ? "NET Actions" : "NET music");
+    music.hidden=!playlist;
+    if (playlist) {
+      const muted=musicMuted();
+      music.title=muted ? "Unmute NET music" : "Mute NET music";
+      music.setAttribute("aria-label",music.title);
+      speaker.className=muted ? "fa-solid fa-volume-xmark" : "fa-solid fa-volume-high";
+    }
+    const network=scene ? networkFor(scene) : undefined;
+    const nextKey=JSON.stringify([network?.logo,network?.publicName]);
+    if (identityKey!==nextKey) {
+      identityKey=nextKey;
+      const next=identity(network);
+      heading.replaceWith(next);
+      heading=next;
+    }
     if (!panel.isConnected) {
       document.body.append(panel);
       unsubscribeLayout=shortcutAPI()?.subscribePopupLayout?.(schedule);
       treeObserver.observe(document.body,{childList:true,subtree:true});
       bindAnchors();
+    }
+    if (!readout) {
+      panel.removeAttribute("title");
+      position();
+      return;
     }
     if (value.value!==readout.value) value.value=readout.value;
     value.setAttribute("aria-label",readout.description);
@@ -155,10 +308,11 @@ function registerNetActionHud() {
     panel.toggleAttribute("data-empty",readout.empty);
     notice.hidden=!readout.blocked;
     const personal=run && run.userId===game.user?.id ? run : undefined;
-    const files=personal?.session?.files ?? [];
-    const discovery=personal?.session?.discoveryPageUuid;
+    const displayed=run && game.user?.isGM ? run : personal;
+    const files=displayed?.session?.files ?? [];
+    const discovery=displayed?.session?.discoveryPageUuid;
     const virus=personal?.virus;
-    const key=JSON.stringify([personal?.id,files,discovery,virus,readout.blocked,readout.empty,readout.virusReason]);
+    const key=JSON.stringify([displayed?.id,files,discovery,virus,readout.blocked,readout.empty,readout.virusReason]);
     if (detailKey!==key && scene) {
       detailKey=key;
       details.replaceChildren();
@@ -169,7 +323,7 @@ function registerNetActionHud() {
           (virus.dv ? " · Interface DV "+virus.dv : " turns");
         progress.disabled=!virus.dv || readout.blocked || readout.empty || !!readout.virusReason;
         progress.title=readout.virusReason ?? (virus.dv ? "Roll Interface" : "Installing at Root");
-        progress.onclick=()=>void runActivity(scene,{id:"virus",target:virus.root})
+        progress.onclick=()=>void runActivity(scene,{id:"virus",target:virus.root},personal.id)
           .catch(error=>ui.notifications?.warn(error.message));
       }
       const links:{id?:string;title:string;journalPageUuid?:string}[]=[...files];
@@ -213,6 +367,10 @@ function registerNetActionHud() {
         link.append(document.createTextNode(file.title));
       }
     }
+    position();
+  }
+
+  function position() {
     const [eye,calendar,shortcut,attachments,controls,nav,sceneNav]=anchors.map(visibleBounds);
     const dock=!eye && calendar ? shortcutAPI()?.getPopupPosition?.() : undefined;
     const anchor=eye ?? calendar ?? shortcut;
@@ -243,7 +401,10 @@ function registerNetActionHud() {
     frame=0;
     detach();
   });
-  Hooks.on("updateScene",scene=>{if (scene===canvas?.scene) schedule();});
+  Hooks.on("updateScene",scene=>{
+    if (scene===canvas?.scene || linksFor(scene)?.meatspaceSceneUuid===canvas?.scene?.uuid) schedule();
+  });
+  Hooks.on("deleteScene",schedule);
   Hooks.on("updateToken",token=>{if (token.parent===canvas?.scene) schedule();});
   for (const hook of ["updateCombat","deleteCombat","updateCombatant","updateActor","updateItem","createItem","deleteItem",
     "createActiveEffect","updateActiveEffect","deleteActiveEffect","updateUser"] as const) Hooks.on(hook,schedule);

@@ -116,7 +116,7 @@ test("native rows at the same address share a floor; each representable object s
   );
   assert.equal(restored.floors[0].objects[1].properties.weight, 1.5);
   assert.equal(restored.floors[0].objects[0].properties.note, "hidden extension");
-  assert.deepEqual(Object.keys(item.updates[0]).sort(), [layoutPath, "flags.pneuma-nettools.rebuildRevision", "system.floors"].sort());
+  assert.deepEqual(Object.keys(item.updates[0]).sort(), [layoutPath, "system.floors"].sort());
   assert.doesNotMatch(JSON.stringify(item.updates[0][layoutPath]), /Password hint|File description/);
 });
 

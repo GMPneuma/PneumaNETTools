@@ -23,7 +23,7 @@ interface InterfaceRoll extends NativeRoll {
 }
 
 /** Follow the RED Fight tab's modifiers, Luck and chat-card workflow. */
-export async function rollInterfaceAbility(actor:Actor, token:TokenDocument, ability:"backdoor"|"scanner", event?:MouseEvent) {
+export async function rollInterfaceAbility(actor:Actor, token:TokenDocument, ability:"backdoor"|"scanner", event?:MouseEvent, dv?:number) {
   if (!actor.isOwner || token.actor?.uuid!==actor.uuid) throw Error("Choose the runner's owned body token.");
   const deck=equippedDeck(actor) as (Deck & {confirmRoll?(roll:InterfaceRoll):Promise<InterfaceRoll>}) | undefined;
   if (!deck) throw Error("Equip a cyberdeck on the Netrunner's sheet.");
@@ -43,7 +43,9 @@ export async function rollInterfaceAbility(actor:Actor, token:TokenDocument, abi
   }
   roll.entityData={actor:actor.id!,token:token.id!,tokens:[],item:deck.id!};
   const message=await chat.RenderRollCard(roll);
-  if (ability==="backdoor" && message) await message.update({flags:{"pneuma-nettools":{space:"netspace",header:{title:"Backdoor",attackerName:actor.name}}}}).catch(console.error);
+  if (ability==="backdoor" && message) await message.update({flags:{"pneuma-nettools":{space:"netspace",header:{
+    title:"Backdoor",action:"Backdoor",attackerName:actor.name,defenderName:"Password",...(dv!==undefined ? {defenseLabel:"DV "+dv} : {}),
+  }}}}).catch(console.error);
   return roll.resultTotal;
 }
 

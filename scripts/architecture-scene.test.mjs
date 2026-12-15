@@ -1,8 +1,8 @@
 import { fogFixture } from "./fog-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addTokenToNetFloor, rebuildScene, registerSceneRebuilds } from "../dist/scripts/architecture-scene.js";
-import { readArchitecture, saveArchitecture, addFloor, removeFloor } from "../dist/scripts/architecture-model.js";
+import { addTokenToNetFloor, rebuildScene, rebuildNetSpaceScene, registerSceneRebuilds, migrateNetOwners } from "../dist/scripts/architecture-scene.js";
+import { needsRebuild, readArchitecture, saveArchitecture, addFloor, removeFloor } from "../dist/scripts/architecture-model.js";
 import { passwordInfo } from "../dist/scripts/obstacle.js";
 import { mapFor, passageMovementUpdates, roomAt } from "../dist/scripts/net-session.js";
 import { onGMQueue } from "../dist/scripts/run-channel.js";
@@ -73,6 +73,21 @@ function fixture(){
   })};
   return {arch,net,other,body};
 }
+test("legacy token owner migrates into the architecture roster without resetting a live run",async()=>{
+  const {arch,net}=fixture();
+  const prior={id:"live"};
+  net.flags[ns].run=prior;
+  net.tokens.push({id:"old",actorId:"defender"});
+  net.flags[ns].ownerTokenId="old";
+  await migrateNetOwners(net,arch);
+  await migrateNetOwners(net,arch);
+  assert.deepEqual(readArchitecture(arch).ownerActorIds,["defender"]);
+  assert.deepEqual(net.flags[ns].ownerActorIds,["defender"]);
+  assert.equal(net.flags[ns].ownerTokenId,undefined);
+  assert.equal(net.flags[ns].run,prior);
+  assert.equal(readArchitecture(arch).floors.length,2);
+});
+
 test("manual Demon tokens use unlinked actors, avoid Root and floor objects, and rebuild once",async()=>{
   const {net,arch}=fixture(), draft=readArchitecture(arch);
   const floor=draft.floors.find(f=>f.id===draft.rootId);
@@ -252,10 +267,39 @@ test("GM startup marks an existing NET explored for offline players without rebu
   await hooks.userConnected();
   assert.equal(fog.paints.length,paints);
 });
+test("GM repairs inherited object portraits in place without touching custom art, ICE or the shared actor",async()=>{
+  const {net}=fixture();
+  const hooks={};
+  globalThis.Hooks={on:(key,fn)=>{hooks[key]=fn;},once:(key,fn)=>{hooks[key]=fn;}};
+  globalThis.fromUuid=async()=>null;
+  globalThis.Item=class {};
+  for(const scene of game.scenes) if(scene.flags[ns].links) scene.flags[ns].fullyExplored=true;
+  const baseActor={flags:{[ns]:{objectTemplate:true}},img:"icons/svg/item-bag.svg"};
+  const updates=[];
+  const add=(src,extra={})=>{
+    const delta={};
+    const actor={isToken:true,img:baseActor.img,async update(data){updates.push(data);Object.assign(this,data);Object.assign(delta,data);}};
+    net.tokens.push({baseActor,actor,delta,texture:{src},actorLink:false,flags:{[ns]:{generatedObject:{kind:"file"}}},...extra});
+  };
+  add("ledger.webp");
+  add("custom.webp",{delta:{img:"chosen.webp"}});
+  add("linked.webp",{actorLink:true});
+  add("movie.webm");
+  add("ice.webp",{flags:{[ns]:{generatedIce:{}}}});
+  add("manual.webp",{baseActor:{flags:{}}});
+  const run=net.flags[ns].run={id:"live"};
+  registerSceneRebuilds();
+  await hooks.ready();
+  await hooks.userConnected();
+  assert.deepEqual(updates,[{img:"ledger.webp"}]);
+  assert.equal(baseActor.img,"icons/svg/item-bag.svg");
+  assert.equal(net.flags[ns].run,run);
+});
+
 const kind=t=>get(t,prefix+"generatedObject.kind") ?? get(t,prefix+"generated.kind");
 const rootIn=scene=>scene.tokens.find(t=>get(t,prefix+"generatedRoot.kind")==="root");
 
-test("two saves, including an unchanged one, rebuild linked scenes, reset Password gates and preserve manually placed actors",async()=>{
+test("saving preserves active runs and open gates until an explicit rebuild, which preserves manually placed actors",async()=>{
   const {arch,net,other,body}=fixture();
   const ice=actor(1,12), demon=actor(0,17), physical=actor(2,12);
   net.tokens.push({actor:ice},{actor:ice},{actor:{system:{}}});
@@ -269,13 +313,20 @@ test("two saves, including an unchanged one, rebuild linked scenes, reset Passwo
   let draft=readArchitecture(arch);
   draft.floors[0].objects[0].properties.artwork="worlds/office/lock.webp";
   draft=await saveArchitecture(arch,draft);
-  const notify=()=>hooks.updateItem(arch,arch.flags?{flags:arch.flags}:{});
-  notify();notify();await onGMQueue(async()=>{});
+  assert.ok(net.tiles.includes(legacy));
+  await rebuildNetSpaceScene(net,arch);
+  await rebuildNetSpaceScene(other,arch);
   assert.ok(net.tiles.includes(decoration));assert.ok(!net.tiles.includes(legacy));
   assert.equal(net.tokens.find(t=>kind(t)==="password").texture.src,"worlds/office/lock.webp");
   assert.equal(passwordInfo(net),null);
   assert.equal(net.tokens.find(t=>kind(t)==="file").hidden,false);
   const firstRoot=rootIn(net);
+  const lock=net.tokens.find(t=>kind(t)==="password"), file=net.tokens.find(t=>kind(t)==="file");
+  assert.equal(lock.actorId,file.actorId);
+  assert.equal(lock.delta.img,"worlds/office/lock.webp");
+  assert.equal(file.delta.img,file.texture.src);
+  assert.equal(firstRoot.delta.img,firstRoot.texture.src);
+  assert.notEqual(file.delta.img,lock.delta.img);
   assert.equal(firstRoot.hidden,false);
   assert.equal(firstRoot.actorId,rootIn(other).actorId);
   assert.equal(game.actors.filter(a=>get(a,prefix+"rootTemplate")).length,1);
@@ -293,16 +344,33 @@ test("two saves, including an unchanged one, rebuild linked scenes, reset Passwo
   assert.equal(passage.move,0);
   assert.equal(passage.sight,20);
   net.walls.push({id:"manual"});
+  const guard={id:"resident",actorLink:true,actor:{system:{hp:13}},x:300,y:200};
+  net.tokens.push(guard);
+  net.flags[ns].ownerTokenId=guard.id;
   const first=net.tokens.find(t=>kind(t)==="password").id;
   const token={id:"avatar",flags:{[ns]:{runId:"session"}},async delete(){net.tokens.splice(net.tokens.indexOf(this),1);}};
   net.tokens.push(token);
   net.flags[ns].run={id:"session",avatarId:"avatar",opened:true,grants:[],watchers:[]};
   ice.system.stats.rez.value=3;
-  const prev=get(arch,prefix+"rebuildRevision");
+  draft.name="Revised";
+  draft=await saveArchitecture(arch,draft);
+  assert.equal(needsRebuild(net,arch),false);
+  draft.floors[0].objects[0].dv="12";
   await saveArchitecture(arch,draft);
-  assert.notEqual(get(arch,prefix+"rebuildRevision"),prev);
-  notify();await onGMQueue(async()=>{});
+  assert.equal(needsRebuild(net,arch),true);
+  assert.notEqual(net.flags[ns].builtLayout.floors[0].objects[0].dv,"12");
+  assert.equal(net.tokens.includes(token),true);
+  assert.equal(net.flags[ns].run.id,"session");
+  assert.equal(passage.move,0);
+  assert.ok(net.tokens.has(first));
+  assert.equal(hooks.updateItem,undefined);
+  await rebuildNetSpaceScene(net,arch);
+  assert.equal(needsRebuild(net,arch),false);
+  assert.equal(needsRebuild(other,arch),true);
+  assert.equal(net.flags[ns].builtLayout.floors[0].objects[0].dv,"12");
   assert.equal(net.tokens.includes(token),false);assert.equal(net.flags[ns].run,undefined);
+  assert.equal(net.tokens.get(net.flags[ns].ownerTokenId),guard);
+  assert.deepEqual([guard.actor.system.hp,guard.x,guard.y],[13,300,200]);
   assert.ok(net.walls.has("manual"));
   assert.equal(net.walls.filter(w=>w.door).length,0);
   assert.equal(net.walls.find(w=>get(w,prefix+"generated.kind")==="passage").move,20);
@@ -310,11 +378,6 @@ test("two saves, including an unchanged one, rebuild linked scenes, reset Passwo
   assert.equal(net.tokens.has(firstRoot.id),false);
   assert.equal(rootIn(net).actorId,firstRoot.actorId);
   assert.equal(net.tokens.filter(t=>kind(t)==="file").length,1);
-  const portrait={_id:"office",img:"new-portrait.webp"};
-  hooks.preUpdateItem(arch,portrait);
-  assert.equal(get(portrait,prefix+"rebuildRevision"),undefined);
-  const native={name:"Renamed"};
-  hooks.preUpdateItem(arch,native);assert.ok(get(native,prefix+"rebuildRevision"));
 });
 
 test("custom objects, multiple slots, and the Root on a fork come from the saved architecture; failed builds can retry",async()=>{
@@ -345,6 +408,7 @@ test("custom objects, multiple slots, and the Root on a fork come from the saved
   assert.equal(asp.width,1);
   assert.equal(asp.height,1);
   assert.deepEqual(asp.texture,{src:"asp.webp",scaleX:-0.9,scaleY:0.9});
+  assert.equal(asp.delta?.img,undefined);
   assert.equal(net.tiles.some(t=>kind(t)==="ice-asp"),false);
   game.actors=[];
   await assert.rejects(rebuildScene(net,arch,"missing"),/Object Catalog/);
@@ -408,6 +472,28 @@ test("NET floor Regions preserve surviving behaviors and remove the old Root cha
   assert.equal(net.regions.length,2);
 });
 
+test("upgrading a generated scene captures its baseline without ending the run",async()=>{
+  const {net,arch}=fixture();
+  globalThis.Item=class {};
+  Object.setPrototypeOf(arch,Item.prototype);
+  globalThis.fromUuid=async uuid=>uuid===arch.uuid ? arch : null;
+  const hooks={};
+  globalThis.Hooks={on:(key,fn)=>{hooks[key]=fn;},once:(key,fn)=>{hooks[key]=fn;}};
+  globalThis.ui={notifications:{error:msg=>assert.fail(msg)}};
+  registerSceneRebuilds();
+  await rebuildNetSpaceScene(net,arch);
+  delete net.flags[ns].builtLayout;
+  net.flags[ns].run={id:"live"};
+  await hooks.ready();
+  assert.equal(needsRebuild(net,arch),false);
+  assert.equal(net.flags[ns].run.id,"live");
+  const draft=readArchitecture(arch);
+  draft.floors[0].objects[0].dv="12";
+  await saveArchitecture(arch,draft);
+  await hooks.userConnected();
+  assert.equal(needsRebuild(net,arch),true);
+});
+
 test("adding a manual Black ICE token saves and tags it in place, then rebuilds it once",async()=>{
   const {net,arch}=fixture();
   globalThis.Item=class {};
@@ -436,7 +522,6 @@ test("adding a manual Black ICE token saves and tags it in place, then rebuilds 
   net.flags[ns].run={members:[{id:"live",userId:"runner",avatarId:"runner-token"}],opened:false,watchers:[],grants:[],baseline:[]};
   let fail=true;
   arch.update=async function(changes,options) {
-    hooks.preUpdateItem(this,changes,options);
     if (fail) throw Error("Save failed");
     return update.call(this,changes);
   };

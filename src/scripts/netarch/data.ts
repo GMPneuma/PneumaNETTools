@@ -34,8 +34,8 @@ declare global {
 
     Actor: {"pneuma-nettools": {templateType?: string; bundledActor?: string}};
 
-    ChatMessage: {"pneuma-nettools": {scan?: ScanContext; entryBonus?:object;space?:"netspace";header?:{
-      title:string;attackerName?:string;defenderName?:string;defender?:string;defenderActor?:string;ice?:boolean
+    ChatMessage: {"pneuma-nettools": {scan?: ScanContext; initiativeRequest?:string; initiativeRun?:string; entryBonus?:object;space?:"netspace";header?:{
+      title:string;action?:string;defenseLabel?:string;attackerName?:string;defenderName?:string;defender?:string;defenderActor?:string;ice?:boolean
     }}};
   }
   var libWrapper: {register(module: string, target: string, callback: Function, kind: "WRAPPER" | "MIXED"): void};

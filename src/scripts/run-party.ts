@@ -1,6 +1,8 @@
 import type { SessionState } from "./net-session.js";
 
 export interface NetRun {
+  netOwner?:boolean;
+  resident?:boolean;
   demon?:boolean;
   id: string;
   userId: string;
@@ -22,6 +24,38 @@ type SharedState = Pick<SessionState,"unlocked"|"identified"|"nodeControls"|"ice
 type Member = Omit<NetRun,"session"|"opened"|"watchers"|"grants"> & {session?:Omit<SessionState,keyof SharedState>};
 type Party = Pick<NetRun,"opened"|"watchers"|"grants"> & {members:Member[]; shared?:SharedState};
 const path="flags.pneuma-nettools.run";
+export function ownerActorIds(scene:Scene):string[] {
+  const ids=foundry.utils.getProperty(scene,"flags.pneuma-nettools.ownerActorIds");
+  const legacy=foundry.utils.getProperty(scene,"flags.pneuma-nettools.ownerTokenId");
+  const actorId=typeof legacy==="string" && scene.tokens.get(legacy)?.actorId;
+  return [...new Set([...(Array.isArray(ids) ? ids : []),...(actorId ? [actorId] : [])])];
+}
+
+export function isResidentToken(scene:Scene,token:TokenDocument) {
+  return !!token.actorId && ownerActorIds(scene).includes(token.actorId) &&
+    !["runId","generatedIce","generatedDemon","generatedRoot","generatedObject"].some(key=>
+      foundry.utils.getProperty(token,"flags.pneuma-nettools."+key));
+}
+
+export function residentTokens(scene:Scene) {
+  if (!ownerActorIds(scene).length) return [];
+  return Array.from(scene.tokens.values()).filter(token=>isResidentToken(scene,token));
+}
+
+// A spectator can borrow sight only from connected intruders, even when the
+// spectator has independent Observer permission on a defender's world actor.
+export function spectatorSight(token:TokenDocument,user:User) {
+  if (user.isGM || !token.parent) return;
+  const party=partyFor(token.parent);
+  if (!party?.watchers.includes(user.id!)) return;
+  return party.members.some(member=>!member.netOwner && member.avatarId===token.id) && !token.hidden && token.sight.enabled;
+}
+
+export function runnerBody(scene:Scene,run:NetRun,physical:Scene|undefined) {
+  if (!run.resident) return physical?.tokens.find(token=>token.uuid===run.bodyUuid);
+  const token=scene.tokens.get(run.avatarId);
+  return token?.uuid===run.bodyUuid ? token : undefined;
+}
 const demonPath="flags.pneuma-nettools.demonSessions";
 export const dormantPath="flags.pneuma-nettools.demonShared";
 export const dormantShared=(scene:Scene)=>foundry.utils.getProperty(scene,dormantPath) as SharedState|undefined;
@@ -57,7 +91,9 @@ export function partyFor(scene:Scene):Party | undefined {
 export function runnersFor(scene:Scene):NetRun[] {
   const party=partyFor(scene);
   if (!party) return [];
-  return party.members.map(({session,...member})=>({...member,opened:party.opened,watchers:party.watchers,grants:party.grants,
+  return party.members.map(({session,...member})=>({...member,
+    ...(member.netOwner && member.resident===undefined ? {resident:true} : {}),
+    opened:party.opened,watchers:party.watchers,grants:party.grants,
     session:session || party.shared ? {unlocked:[],identified:[],nodeControls:[],programs:[],used:{},turnUses:{},...session,...party.shared} : undefined}));
 }
 

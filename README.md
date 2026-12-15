@@ -6,14 +6,14 @@ In Foundry VTT 13, open **Add-on Modules > Install Module** and paste the [manif
 
 Build and run NET Architectures for Cyberpunk RED in Foundry VTT v13. NETTools requires libWrapper and an active GM for run actions. Pneuma's CombatTools adds the shared Combat Bar and EMP integration.
 
-GMs can open **Configure Settings > Pneuma's NETTools > Open NET Catalog**. Switch between **NET Actions**, **Programs**, **NET Objects**, **Cyberdecks**, and **Hardware** without losing selections or edits. **Save catalog** saves all edited tabs. **Cancel** discards all unsaved changes. The NetArch editor's **Object catalog** shortcut opens **NET Objects** directly.
+GMs can open **Configure Settings > Pneuma's NETTools > Open NET Catalog**. Switch between **NET Actions**, **Programs**, **NET Objects**, **Cyberdecks**, and **Hardware** without losing selections or edits. **Save catalog** saves all edited tabs. **Cancel** discards all unsaved changes. The NetArch editor's **Catalog** shortcut opens **NET Objects** directly.
 
 ## NETTools dashboard
 
 Open **NETTools** from Token Controls or **Open NETTools** in the module settings. The dashboard lists NetArchs linked to the current meatspace scene. When viewing a NET map, it uses the linked meatspace scene. GMs can select another physical scene in the dashboard.
 
 1. Choose **Create NetArch** to create a native item and a NET scene, or **Link NetArch** to use an existing architecture. Linking reuses the NET map if present. Each NetArch links to one meatspace scene.
-2. Choose **Edit** to set up the floors and **Save architecture** to build the map. Saving or rebuilding a linked architecture ends any active runs on that map. **ViewScene** opens the map.
+2. Choose **Edit** to set up the floors and **Save** to store your edits. Saving keeps active runs connected. Choose **Rebuild NetSpace Scene** to apply changes to the map and end its active runs. **View Scene** opens the map.
 3. Set the admission options below. New NET maps start closed to Jack In.
 
 | GM control | What it changes |
@@ -28,7 +28,7 @@ For direct entry, enable **Allow Jack In** and turn off **Require AP**. Select t
 
 ## Access Points and Scanner
 
-Choose **Place Access Point** in the NetArch editor, select a type, then click the linked physical map. Escape cancels placement. The marker starts hidden and linked. You can also drag a template from **Actors > NETTools > Access Points** and assign the NetArch in the AP editor.
+Choose **Scene > Place Access Point** in the NetArch editor, select a type, then click the linked physical map. Escape cancels placement. The marker starts hidden and linked. You can also drag a template from **Actors > NETTools > Access Points** and assign the NetArch in the AP editor.
 
 Use **Token Controls > NET Tools - Access Points** to manage discoveries, labels and pulses. Scanner is a Meat Action. Its native roll card lets the GM open discovery controls. See the [Scanner guide](docs/netarch/README.md) for private reveals, bulk changes and macros.
 
@@ -38,27 +38,43 @@ The active GM's first startup transfers existing Scene Tools markers, discoverie
 
 Open a native NET Architecture item and click **Edit NET Architecture**. A GM can also choose **Edit** on a linked NetArch card.
 
+**Architecture** opens first. Switch to **Defenders** for Owners and Demons or **Configuration** for network identity, music, scene artwork and Pathfinder. Edits stay in the draft as you switch tabs. A dot beside the name marks unsaved changes. **Save** applies all tabs together.
+
+Under **Network Identity**, set a player-facing **Public Name** and **Logo** for NETTools. The GM dashboard keeps the original item name. The logo and public name appear above NET Actions. On Jack In, a nonblank **Welcome Message** opens a private terminal for the runner. These settings take effect on Save without rebuilding the map.
+
+Use **Expand editor** and the 80-column ruler to align ASCII art. Both editors move text past column 80 onto the next line as you type or paste. **Preview** shows the unsaved message in the same 80-column, 24-line terminal players see. Enable **Typewriter** for a gradual reveal that players can click to skip. Reduced motion disables typing and cursor blinking.
+
+Choose a **Playlist** for local playback. Runners keep hearing it in the linked Meatspace scene until Jack Out unless you uncheck **Keep playing in Meatspace while jacked in**. Spectators hear it only while watching in NetSpace. A three-second crossfade keeps shared playlists running silently on that listener's client. On return, they hear the same point in the music as the rest of the table. Ambient and interface sounds stay audible.
+
+Click the speaker beside **NET Actions** to mute NET music and hear the shared playlist again. The speaker appears on its own when NET Actions is hidden. Each player's mute preference carries over to future runs.
+
+NET music uses Foundry’s playlist order and per-track Repeat and volume settings. Shuffle gets a fresh order each pass. Simultaneous starts all tracks together and loops only those marked Repeat. A single track with Repeat off plays once. Soundboard Only playlists do not start automatically. The three-second transition applies when entering or leaving NET music. Track changes use the configured Foundry fades.
+
 - Select a floor in the horizontal map. Floors run left to right, with branch B above the main path A and branch C below. The connectors follow each floor's parent. Scroll the diagram horizontally to reach later floors.
 - Choose **Add object** on a floor, then enter its name. Objects with a DV start with their catalog type’s **Default DV** (initially 6). Change **DV** on an individual placement as needed.
 - For a Control Node, **Link to Token** lists tokens on the linked Meatspace scene. Choose **None** for an unlinked node. On a GM-managed NetArch, taking control grants the player **Owner** on the token's base actor. This can affect every token using that actor. Use a separate actor for each independently controlled device.
 - Losing the last node for an actor or jacking out for any reason restores the player's previous permission. Unsafe Jack Out releases all of the runner's nodes immediately, even while Black ICE damage is pending. Existing owners keep their access. A Demon takeover releases the player's grant without assigning a new player.
-- Select a floor and click **Add floor** to continue its path or **Add branch** to fork there. Native items record only a floor number and a branch letter, so NETTools infers the initial connections when opening an existing item. The Root follows the deepest endpoint (the highest floor number). When endpoints tie, choose which one gets the Root. The Root leaves all three object slots available.
-- Use **Object catalog** to manage reusable types. Choose a named Black ICE or create a custom Black ICE type. Demon floor objects use the catalog's stats. To run a Demon using an actor's Interface and NET Actions, add it to the **Demons** roster.
+- Select a floor and click **Add floor** to continue its path or **Add branch** to fork there. Native items record only a floor number and a branch letter, so NETTools infers the initial connections when opening an existing item. The Root follows the deepest endpoint (the highest floor number). Open **Floor options** (⋯) to remove the selected floor or choose **Set as Root** when endpoints tie. The Root leaves all three object slots available.
+- Use **Catalog** to manage reusable types. Choose a named Black ICE or create a custom Black ICE type. Demon floor objects use the catalog's stats. To run a Demon using an actor's Interface and NET Actions, add it to the **Demons** roster.
 - **Add custom object** creates a reusable type. Its **Type label** appears in the object picker. For each extra property, choose **Placed object** to enter its value in the NetArch editor, or **Catalog type** to provide one fixed value shared by that type.
 - To make a custom Black ICE, select **Black ICE** as its **Item type** and link a world Actor for its artwork and PER, SPD, ATK, DEF, and REZ. Choose **Anti-Personnel** for brain damage or **Anti-Program** for REZ damage. Damage accepts a number or dice such as `2d6+1` and can be left blank for effect-only attacks.
 - Use **Add effect** to combine effects on a hit. Select any of the ten character stats for a shared rolled modifier, or add separate effects for different amounts or durations. You can also modify NET checks while the ICE is rezzed, change the runner's next-turn NET Actions, block deeper movement or safe jack-out, derez or destroy programs, ignite the runner, force unsafe jack-out, or add instructions for the GM. Anti-Program also offers destruction at zero REZ.
-- Click the artwork on a non-ICE floor object's card to choose an image for that placement. **Use catalog artwork** restores inheritance. Click **Save architecture** to keep the change.
+- Click the artwork on a non-ICE floor object's card to choose an image for that placement. **Use catalog artwork** restores inheritance. Click **Save** to keep the change.
 - Save to update the same native item. RED stores each supported object in its own row. NETTools groups rows with the same floor and branch, and stores branch connections, Root selection, and custom objects on the item. As the active GM, use **Add to NET Floor** on a matching manually placed token to save it into a free slot on that floor.
 
 ## NET scene layout
 
-Generating a NET map or saving its architecture builds each floor as a two-by-three-square room. Each object occupies one square. Choose **Starting side** on the background preset in **Manage Scene Backgrounds**. The options are Left (default), Top, Right and Bottom. The entrance sits on the nearest grid cell to the middle of that side. The main branch extends inward along the central aisle, and successive side branches alternate across it. Walled passages connect crowded forks. The Root actor occupies a free square on the selected terminal floor. **Edge margin (px)** reserves space around the layout. A rebuild scales the grid to fit.
+**Save** updates the architecture item and keeps runners connected. **Rebuild Required** appears when the selected scene has pending layout, artwork, object or defender changes. Existing Password DVs, File pages and Control Node links stay as built. Rebuild each linked scene separately when ready.
+
+**Rebuild NetSpace Scene** uses the saved architecture, ends the current run and resets obstacles and generated defenders. Unsaved edits remain in the editor. **Add to NET Floor** updates both the item and the selected scene immediately.
+
+Generating or rebuilding a NET map builds each floor as a two-by-three-square room. Each object occupies one square. Choose **Starting side** on the background preset in **Manage Scene Backgrounds**. The options are Left (default), Top, Right and Bottom. The entrance sits on the nearest grid cell to the middle of that side. The main branch extends inward along the central aisle, and successive side branches alternate across it. Walled passages connect crowded forks. The Root actor occupies a free square on the selected terminal floor. **Edge margin (px)** reserves space around the layout. A rebuild scales the grid to fit.
 
 ## Scene artwork
 
-In the editor header, change the native item’s **Name** and use **Save architecture** to apply the rename. Clicking the portrait and choosing artwork updates the native item image immediately. The footer groups **Config Scene**, **View Scene**, **Rebuild NetSpace Scene**, and **Place Access Point** immediately before **Reload item**. **Config Scene** opens the associated NET map’s Foundry configuration. **View Scene** opens that map for the current user. GMs can open **Object catalog** from the bottom left.
+Edit the name in the header and click **Save** to apply it. Choosing a new item portrait updates the native item image immediately. The scene buttons are available on every tab. Use **Config Scene** to open Foundry settings for the linked NET map, **View Scene** to open the map, **Rebuild NetSpace Scene** to regenerate it from saved data, or **Place Access Point** to place a marker.
 
-Choose **Scene background** in **Edit NET Architecture** and save the architecture to apply it to its NET map. GMs can add, rename, replace, or remove presets under **Configure Settings > Pneuma's NETTools > Manage Scene Backgrounds**. Removing a preset keeps the saved artwork on architectures that use it.
+Choose **Scene background** under **Configuration** and save the architecture, then rebuild the scene to apply it to its NET map. GMs can add, rename, replace, or remove presets under **Configure Settings > Pneuma's NETTools > Manage Scene Backgrounds**. Removing a preset keeps the saved artwork on architectures that use it.
 
 Select a name on the left to preview its image or play its video. Use **Browse** to replace custom media. Changes stay in the editor as you switch presets. **Save backgrounds** applies all edits together.
 
@@ -80,14 +96,20 @@ Pneuma's NETTools is unofficial content provided under the [Homebrew Content Pol
 
 Equip a working cyberdeck and select a NET role on the runner's sheet. If a meatspace encounter is running, add the body token to initiative. On the runner's turn, right-click the body or a reachable access point and choose **Jack In**. Players can also use the dashboard. A runner without Virtuality loses meatspace vision while connected.
 
-- **Jack In** costs one NET Action. On a generated map, a regular entry outside combat starts the initiative workflow.
+- **Jack In** costs one NET Action. On a generated map, a regular entry outside combat sends each eligible runner a private **Roll Initiative** button in chat. Each card works only for that connection.
 - **Jack In (Stealth)** costs two NET Actions when **Allow Stealth Netrunning** is enabled. Beat every Watcher's Interface result to enter undetected. Resolve Black ICE detection checks from chat. Taking control of a node breaks stealth.
+- In Meatspace the **NetSpace** shortcut appears for everyone after a linked Access Point is revealed. Private AP locations stay private. Hover over the shortcut when several architectures are revealed, then choose an architecture and an action.
+- The shortcut returns connected runners to their avatars. Other users can spectate an active player run when spectators are allowed. Otherwise, select a runner to **Jack In** normally or in stealth if enabled. Disabled Jack In options show the reason in the menu. Architectures requiring an Access Point still require entry at the AP. In NetSpace, **MeatSpace** returns to the linked scene without disconnecting.
 - **View NetSpace** and **View Body** switch views without moving the body or resetting the turn. Spectators can use **View** during a run. They see the explored architecture without controlling a runner.
-- Multiple runners can connect to one NetArch from different APs. Each user and each body can have one active connection. Each runner has an avatar, programs, action budget and personal File links. Open Passwords, identified Files, Control Node claims and defenders are shared. The last runner's exit resets the run.
+- Player netrunners and spectators share floors and NET objects discovered by exploration or Pathfinder. Entering a floor reveals its passage arrows. Each runner sees their own current floor highlighted. Discoveries remain until the last player disconnects.
+- As GM, select a single invading runner’s avatar to preview the shared map with that runner’s floor highlighted. Deselect it or select a defender to see the whole architecture. Previewing a runner does not change anyone’s permissions.
+- Multiple runners can connect from different APs, including several controlled by one user. Select a runner's body or avatar to choose its connection. Each linked world actor can connect once. Separate unlinked NPC tokens can connect independently. When the GM jacks in a player's character, the assigned player with ownership or the sole player owner controls the run.
+- During NETTools initiative setup, additional runners join the initiative roll. In an already running NETTools encounter, a new body rolls initiative automatically and pays the entry cost on its first turn. In a regular Meatspace encounter, add the body to initiative and jack in on its turn.
+- Each runner has an avatar, programs, action budget and personal File links. Open Passwords, identified Files, Control Node claims and defenders are shared. The run resets when the last connected Meatspace body jacks out. Spectators return to Meatspace when the last player intruder leaves, even if GM runners remain.
 - The body and avatar use the same combatant. With CombatTools, the Combat Bar shows the linked encounter in both views. **End Turn** advances that encounter. The GM and players handle the choice between Meat Actions and NET Actions.
 - The **NET Actions** bar tracks the turn budget. A GM can use **Grant NET Actions** during a runner's turn for a temporary bonus or **End Run** to disconnect that runner.
 
-Save older NetArchs once to give generated floors and targets their current IDs. In NetSpace, right-click the avatar for program and movement controls, an adjacent floor to move, or a target for available actions. **Backdoor** must beat the Password DV to open the route deeper into the architecture. **Jack Out** costs one NET Action and is subject to safe exit restrictions.
+Save older NetArchs and rebuild their scenes once to give generated floors and targets their current IDs. In NetSpace, right-click the avatar for program and movement controls, an adjacent floor to move, or a target for available actions. **Backdoor** must beat the Password DV to open the route deeper into the architecture. **Jack Out** costs one NET Action and is subject to safe exit restrictions.
 
 ## Running an architecture
 
@@ -110,7 +132,7 @@ Outside combat, world time supplies three-second rounds. Progress pauses away fr
 
 **Poison Flatline** destroys a random installed non-Black ICE program, including inactive programs. **Hellbolt** uses the same insulation check and mild fire status as Hellhound. **Armor** uses its damage reduction from the Programs tab, defaulting to 4.
 
-In the NET Architecture Editor, a GM can choose a Discovery Page and set a Pathfinder DV. Beating the DV adds a **Pathfinder discovery** button beneath NET Actions until jack-out. Click it to open the page. The runner gains lasting Observer access to that page only and receives a whispered link shared with GMs. Choose None to disable discovery. Older whole-journal links require a new page selection. Both File and Discovery Page selectors exclude Crew Tools journals.
+Under **Configuration** in the NET Architecture Editor, a GM can choose a Discovery Page and set a Pathfinder DV. Beating the DV adds a **Pathfinder discovery** button beneath NET Actions until jack-out. Click it to open the page. The runner gains lasting Observer access to that page only and receives a whispered link shared with GMs. Choose None to disable discovery. Older whole-journal links require a new page selection. Both File and Discovery Page selectors exclude Crew Tools journals.
 
 Each Pathfinder roll leaves map scouting pending for the GM. **RAW Reveal** uses the roll and Passwords at the time of the check. **Reveal X levels** scouts that many levels ahead on each branch from the starting floor, even beyond Passwords. Enter 0 to close the roll without revealing anything. Neither choice enters floors or unlocks Passwords.
 
@@ -122,9 +144,18 @@ Open **NET Catalog** in NETTools settings and choose **Programs** or **NET Actio
 
 Architecture Black ICE checks Speed on encounter, pursues its target and attacks on its initiative. Waiting ICE skips its turn automatically. Attacking ICE ends its turn after its attack resolves, including any damage cards. **Slide** can evade one pursuer once per turn. Move to another floor after success to break pursuit. Runner-owned Black ICE waits for **Direct**. The GM controls Demon turns manually.
 
+## NetArch owners
+
+In the NetArch editor, search by name, folder, or actor ID under **Defenders > NetArch Owners**. Select a result and click **Add Owner**, or drag the actor onto the list. Click **Save**, then **Rebuild NetSpace Scene** to apply roster changes. Removing an assignment leaves the actor and manually placed token intact. Previous single-token assignments migrate automatically.
+
+Owners see all floors, Root and passages. Their movement and Pathfinder discoveries never reveal floors to intruders. Native Black ICE ignores owners. Players can direct their Black ICE against owners, and waiting player Black ICE can ambush them.
+
+- **Pre-placed defender** — Put the actor on a NetSpace floor with an active Interface role. No Meatspace token is required. The defender joins when a runner connects and stays on the map through resets and rebuilds. New GM drops of listed actors link to their world actors.
+- **Jack In** — Use a Meatspace token and an access point as usual. Both linked and unlinked tokens match by world actor ID. Range checks and jack-out work normally. Only the temporary avatar disappears on exit.
+
 ## Demons
 
-In the NetArch editor, select a floor, choose a world Demon actor in **Demons**, and click **Add Demon**. Change the starting floor in the roster or use the trash button to remove an entry. **Save architecture** places independent tokens on the linked NET scene. The GM controls their turns.
+In the NetArch editor, select a floor, choose a world Demon actor in **Defenders > Demons**, and click **Add Demon**. Change the starting floor in the roster or use the trash button to remove an entry. Click **Save**, then **Rebuild NetSpace Scene** to place independent tokens on the linked NET scene. The GM controls their turns.
 
 Each group of up to six floors allows one Demon. Branch floors and existing Demon floor objects count toward the limit. Roster entries leave all three object slots free. Removing a starting floor moves its roster entries to Root. If the new limit is exceeded, remove excess Demons or add floors before saving.
 
