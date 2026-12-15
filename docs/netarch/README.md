@@ -10,7 +10,7 @@ Enable **Pneuma's NETTools** and **libWrapper** in a Cyberpunk RED world. The ac
 
 The architecture picker includes world items and embedded NetArch items. Import compendium entries first. An unassigned AP can be revealed, but it has no Jack In destination. **Undefined Scene NetArch Color** in the Scanner window sets the color of unassigned APs on this scene.
 
-Under **Configure Settings > Pneuma's NETTools > Access Points > Manage Types**, GMs can create or rename types, choose artwork and disable types. Disabled types remain on existing markers and disappear from new assignments. Native token movement and configuration remain available.
+Under **Configure Settings > Pneuma's NETTools > Access Points > Manage Types**, GMs can create or rename types, choose artwork and disable types. Disabled types remain on existing markers and disappear from new assignments. To configure the token, choose **Edit access point** on its HUD, then **Token Properties**. Use the Scanner to stop a pulse.
 
 ## Run Scanner
 

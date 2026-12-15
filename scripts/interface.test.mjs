@@ -872,7 +872,15 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.deepEqual(await page.evaluate(()=>calls.slice(-2)),[["join","runner-body",undefined],"view-warehouse"]);
     await page.evaluate(()=>{canvas.scene=meat;window.apBlocked=true;});
     await board.click({button:"right",position:{x:92,y:62}});
-    assert.equal(await fallback.getByRole("button",{name:"Interface",exact:true}).count(),1);
+    const apInterface=hud.locator(":scope > .col.right > .pnt-interface-control");
+    assert.equal(await fallback.count(),0);
+    assert.equal(await apInterface.getByRole("button",{name:"Interface",exact:true}).count(),1);
+    await page.evaluate(()=>addCombatHud(document.getElementById("token-hud"),apToken));
+    assert.equal(await apInterface.count(),1);
+    assert.equal(await combatInterface.count(),0);
+    await page.evaluate(()=>drawHud(apToken,true));
+    assert.equal(await apInterface.count(),1);
+    assert.equal(await fallback.count(),0);
     await open();
     const blocked=menu.getByRole("button",{name:"No Line of Sight",exact:true});
     assert.equal(await blocked.isDisabled(),true);

@@ -13,7 +13,7 @@ import { adjustedActions, netRestricted } from "./net-effects.js";
 import { finishExchange } from "./net-exchange.js";
 import { activeProgram, changeProgram, installedPrograms, promptInterfaceRoll, rollInterfaceAbility } from "./native-net.js";
 import { revealPathfinder } from "./net-session.js";
-import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, mapFor, netMoveBlock, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
+import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
 import { netRollOptions, withNetLuck, rollNetInitiative } from "./net-roll.js";
 import { isStealthed, netBonus, postStealthCheck, stealthEntry } from "./net-stealth.js";
 import { directIce, nextExitHit, applyExitDamage, beginRegularNetInitiative, cancelIceStealth, enterIceFloor, iceFloorMovementPending, pendingIce, pursuingIce, recheckIceFloor, releaseIce, resolveIceCheck, resumeIceInitiative, unsafeIceExit } from "./black-ice.js";
@@ -1281,7 +1281,29 @@ function restrictedFloorPath(scene:Scene,run:NetRun,rooms:ReturnType<typeof toke
   if (actor && netRestricted(actor,"restrictMovement")) return "An active NET effect blocks movement deeper into the NET.";
 }
 
+// Foundry tests dragged tokens against the shared wall before the movement hooks.
+// Ignore only generated passage edges for the moving owner, leaving the wall intact.
+function ownerPassageEdge(
+  this:{config?:{type?:string;source?:{object?:{document?:TokenDocument}}}},
+  wrapped:(edge:unknown,...args:unknown[])=>boolean,
+  edge:{object?:{document?:WallDocument}},...args:unknown[]
+) {
+  if (this.config?.type==="move") {
+    const token=this.config.source?.object?.document;
+    const scene=token?.parent;
+    const wall=edge.object?.document;
+    if (scene && token.id && wall && wall.parent===scene &&
+      (netPassage(wall) || (wall.id && foundry.utils.getProperty(scene,path+".obstacle.doorId")===wall.id)) &&
+      (isResidentToken(scene,token) || partyFor(scene)?.members.some(m=>m.netOwner && m.avatarId===token.id)))
+      return false;
+  }
+  return wrapped(edge,...args);
+}
+
 export function registerNetMovementRestriction() {
+  if (typeof globalThis.libWrapper?.register==="function" &&
+      "_testEdgeInclusion" in CONFIG.Canvas.polygonBackends.move.prototype)
+    libWrapper.register(MODULE_ID,"CONFIG.Canvas.polygonBackends.move.prototype._testEdgeInclusion",ownerPassageEdge,"MIXED");
   Hooks.on("preMoveToken",(token,movement)=>{
     const scene=token.parent;
     const run=scene && runnersFor(scene).find(member=>member.avatarId===token.id);

@@ -191,7 +191,7 @@ export function floorPasswords(scene:Scene,floorId:string,unlocked:string[]) {
 export function netMoveBlock(scene:Scene,run:NetRun,actor:Actor,origin:Room,destination:Room) {
   if (destination.parentId!==origin.id) return;
   if (netRestricted(actor,"restrictMovement")) return "An active NET effect blocks movement deeper into the NET.";
-  if (!(run.opened && passwordInfo(scene)) && floorPasswords(scene,origin.id,run.session?.unlocked ?? []).length)
+  if (!run.netOwner && !(run.opened && passwordInfo(scene)) && floorPasswords(scene,origin.id,run.session?.unlocked ?? []).length)
     return "Backdoor this floor's Password before advancing.";
 }
 

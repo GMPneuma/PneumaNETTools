@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5 - 2026-12-15
+
+- NetArch owners can cross Passwalls without using Backdoor or unlocking the route for intruders. This applies to both pre-placed defenders and owners who jack in.
+- Compacted the Scanner window with a two-column layout, a roll preview that fits its content and closer checkbox spacing.
+- Moved the Access Point Interface button into the native right-hand HUD column beside the token.
+- Removed Stop Pulsing and Open Configuration from the Access Point HUD. Open Token Properties from Edit Access Point and manage pulses in Scanner.
+
 ## 0.5.0 - 2026-12-14
 
 - Split the NetArch editor into Architecture, Defenders and Configuration tabs. Kept scene controls visible and added folder names to the Demon picker.

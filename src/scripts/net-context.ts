@@ -48,6 +48,13 @@ function isNetTarget(doc:TokenDocument) {
 }
 
 function mountInterface(root:HTMLElement, control:HTMLElement) {
+  // APs have no normal token actions. Keep Interface in the first right-hand
+  // column even when Combat Tools finishes rendering after the native HUD.
+  if (root.classList.contains("pneuma-ap-hud")) {
+    const native=root.querySelector(":scope > .col.right");
+    if (native && control.parentElement!==native) native.prepend(control);
+    return;
+  }
   const combatColumn=root.querySelector("[data-self-cth], :scope > div > .pneuma-combat-column.right");
   const fallback=root.querySelector(".pnt-interface-column");
   if (combatColumn) {
@@ -584,6 +591,7 @@ export function registerNetContext() {
   Hooks.on("renderTokenHUD",(hud:TokenHUD,root:HTMLElement)=>{
     root.querySelectorAll(".pnt-interface-control, .pnt-interface-column").forEach(element=>element.remove());
     const token=hud.object;
+    root.classList.toggle("pneuma-ap-hud",!!token && !!get(token.document,"accessPoint"));
     const user=game.user;
     if (!token || !user) return;
     if (claimsTokenHud(token.document.parent)) {

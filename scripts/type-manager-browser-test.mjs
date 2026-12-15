@@ -45,5 +45,55 @@ try {
  assert.match(await page.evaluate(()=>manager.types[1].img),/turret.svg$/);
  await row.locator('[data-field=img]').fill('modules/pneuma-nettools/assets/camera.svg');
 
+ const editor=Handlebars.compile(await readFile('dist/templates/ap-editor.hbs','utf8'))({name:'Camera'});
+ await page.evaluate(async markup=>{
+   const hooks={};
+   window.Hooks={once(){},on:(name,fn)=>{hooks[name]=fn;}};
+   const {registerUI,APEditor}=await import('/modules/pneuma-nettools/scripts/netarch/ui.js');
+   registerUI();
+   document.body.innerHTML='<div id="token-hud"><div class="col left"><button data-action="config">Open Configuration</button></div></div>'+markup;
+   const doc={flags:{'pneuma-nettools':{accessPoint:true,discovery:{revealed:true}}},
+     sheet:{render:force=>{window.tokenOpened=force;}}};
+   hooks.renderTokenHUD({object:{document:doc}},document.querySelector('#token-hud'));
+   new APEditor(doc).bindContent(document.querySelector('.ap-editor-form'));
+ },editor);
+ assert.equal(await page.locator('#token-hud [data-action=config]').isVisible(),false);
+ assert.equal(await page.locator('#token-hud .pneuma-ap-action').count(),4);
+ assert.equal(await page.getByRole('button',{name:'Stop pulsing'}).count(),0);
+ await page.locator('[name=name]').fill('Unsaved');
+ await page.getByRole('button',{name:'Token Properties'}).click();
+ assert.equal(await page.evaluate(()=>window.tokenOpened),true);
+ assert.equal(await page.locator('[name=name]').inputValue(),'Unsaved');
+ const scanner=Handlebars.compile(await readFile('dist/templates/scanner.hbs','utf8'));
+ for(const hasRollCard of [true,false]) for(const showRevealAll of [true,false]){
+  const controls=Array.from({length:showRevealAll?5:4},(_,key)=>({key}));
+  const markup=scanner({hasRollCard,showRevealAll,hasResult:hasRollCard,result:7,runnerName:'Callie',units:'m',radius:0,
+    sceneName:'Dystopian City Junction',runners:[{name:'Callie',selected:true}],pulseCount:5,pulseUnit:'times',
+    selectedCount:0,visibleCount:1,totalCount:1,hasRows:true,bulkControls:controls,
+    rows:[{name:'Camera (1)',type:'Camera',visible:true,netarch:'2nd NetArch',status:'All players',distanceText:'2.0',controls}]});
+  const layout=await page.evaluate(markup=>{
+    document.body.innerHTML='<section class="pneuma-scanner pneuma-scanner-panel" style="width:900px;background:#eee"><div class="window-content">'+markup+'</div></section>';
+    const host=document.querySelector('.ap-roll-card');
+    if(host) host.innerHTML='<article class="chat-message" style="height:150px;width:100%">Scanner</article>';
+    const rect=selector=>document.querySelector(selector)?.getBoundingClientRect();
+    const columns=selector=>Array.from(document.querySelectorAll(selector+' .ap-toggle'),cell=>cell.getBoundingClientRect().x);
+    const list=document.querySelector('.ap-list');
+    return {height:rect('.ap-top').height,sceneX:rect('.ap-header').x,controlsX:rect('.ap-top-controls').x,
+      previewX:rect('.ap-roll-preview')?.x,previewHeight:rect('.ap-roll-preview')?.height,
+      overflow:list.scrollWidth-list.clientWidth,header:columns('.ap-list-header'),rows:columns('.ap-list'),bulk:columns('.ap-bulk-bar')};
+  },markup);
+  assert.equal(layout.overflow,0);
+  assert.deepEqual(layout.header,layout.rows);
+  assert.deepEqual(layout.bulk,layout.rows);
+  assert.equal(layout.rows.length,controls.length);
+  assert.equal(layout.rows[1]-layout.rows[0],56);
+  if(hasRollCard){
+    assert.equal(layout.sceneX,layout.controlsX);
+    assert.ok(layout.previewX>layout.controlsX);
+    assert.equal(layout.previewHeight,150);
+    assert.ok(layout.height<220);
+  } else assert.ok(layout.sceneX>layout.controlsX);
+ }
+ console.log('Compact Scanner columns, roll preview and checkbox alignment passed.');
  console.log('Access point type layout, preview updates and draft capture passed.');
 } finally {await browser.close();}

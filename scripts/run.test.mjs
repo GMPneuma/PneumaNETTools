@@ -2026,6 +2026,46 @@ test("NetArch owners can defend together from the map and an unlinked Meatspace 
   assert.equal(f.net.tokens.get(second.id),second);
 });
 
+for (const resident of [true,false]) test("Passwalls allow only the "+(resident?"resident":"jacked-in")+" NetArch owner through",async t=>{
+  const {f,token,ns}=await ownerFixture(t);
+  if (!resident) {
+    f.net.tokens.delete(token.id);
+    write(f.net,ns+"ownerActorIds",[f.body.actorId]);
+  }
+  const map=flag(f.net,ns+"runMap");
+  map.rooms.push({id:"b",parentId:"a",depth:2,branch:"a",x:600,y:100,bounds:[500,0,900,500]});
+  f.net.tokens.set("gate",{id:"gate",x:100,y:100,width:1,height:1,
+    flags:{"pneuma-nettools":{generatedObject:{kind:"password",floorId:"a",slot:0}}}});
+  const wall={id:"pass",parent:f.net,move:20,flags:{"pneuma-nettools":{generated:{kind:"passage",source:"a",destination:"b"}}}};
+  f.net.walls=new Collection([wall]);
+  let inclusion;
+  CONFIG.Canvas={polygonBackends:{move:class {_testEdgeInclusion(){}}}};
+  const oldWrapper=globalThis.libWrapper;
+  globalThis.libWrapper={register:(_module,_path,fn)=>{inclusion=fn;}};
+  try {await f.call(f.gm,"registerNetMovementRestriction");}
+  finally {globalThis.libWrapper=oldWrapper;}
+  const collides=(document,edge=wall,type="move")=>inclusion.call(
+    {config:{type,source:{object:{document}}}},()=>true,{object:{document:edge}});
+  await f.command(f.runner,"join",f.body,f.ap);
+  const user=resident ? f.gm : f.runner;
+  const owner=f.call(user,"runFor",f.net);
+  const avatar=f.net.tokens.get(owner.avatarId);
+  assert.equal(owner.netOwner,true);
+  assert.equal(collides(avatar),false);
+  assert.equal(collides(avatar,wall,"sight"),true);
+  assert.equal(collides(avatar,{parent:f.net,id:"normal",flags:{}}),true);
+  if (resident) {
+    assert.equal(collides(f.net.tokens.get(f.run.avatarId)),true);
+    await assert.rejects(f.call(f.runner,"runActivity",f.net,{id:"move",target:"b"}),/Backdoor/);
+    f.combat.combatant=f.combat.combatants.get(owner.combatantId);
+    f.combat.turn=1;
+  }
+  await f.call(user,"runActivity",f.net,{id:"move",target:"b"});
+  assert.equal(avatar.x,600);
+  assert.equal(wall.move,20);
+  assert.deepEqual(f.run.session?.unlocked ?? [],[]);
+});
+
 test("NetArch owner joining first keeps its AP session until range loss and reveals no floors",async t=>{
   const f=await controlFixture(t);
   const ns="flags.pneuma-nettools.";

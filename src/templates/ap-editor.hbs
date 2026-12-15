@@ -22,5 +22,8 @@
     <input type="color" name="color" value="{{color}}" {{#unless hasNet}}disabled{{/unless}}>
     <p class="notes">Shared by every access point connected to this Architecture.</p>
   </div>
-  <footer class="sheet-footer pneuma-nettools-ap-footer flexrow"><button type="submit"><i class="fas fa-check"></i> Save Access Point</button></footer>
+  <footer class="sheet-footer pneuma-nettools-ap-footer flexrow">
+    <button type="button" data-action="token-properties"><i class="fas fa-gear" aria-hidden="true"></i> Token Properties</button>
+    <button type="submit"><i class="fas fa-check"></i> Save Access Point</button>
+  </footer>
 </form>

@@ -4,7 +4,7 @@ import type {APChanges, APDetails, ScannerOptions} from "./data.js";
 import { accessPointTypes, typeInfo } from "./types.js";
 import { MODULE_ID } from "./constants.js";
 import { apData, isAP, sceneDistance, validateRadius, withinRadius } from "./model.js";
-import { architectures, colorFor, saveUnassignedColor, hideAPs, pulseAPs, requireGM, applyAPControls, serverNow, saveAP, stopPulses } from "./actions.js";
+import { architectures, colorFor, saveUnassignedColor, hideAPs, pulseAPs, requireGM, applyAPControls, serverNow, saveAP } from "./actions.js";
 import { setting, pulseLabel, pulseCount } from "./settings.js";
 
 import { visibleControls, controlState, bulkControls, controlChange } from "./controls.js";
@@ -49,6 +49,14 @@ export class APEditor extends SceneWindow {
   }
 
   protected override bindContent(root: HTMLElement) {
+    root.querySelector<HTMLButtonElement>('[data-action="token-properties"]')!.addEventListener("click", async () => {
+      try {
+        requireGM();
+        const sheet = this.object.sheet;
+        if (!sheet) throw new Error("Token properties are unavailable.");
+        await sheet.render(true);
+      } catch (error) { report(error); }
+    });
     root.querySelector<HTMLInputElement>('[name="netarch"]')!.addEventListener("change", (event) => {
       root.querySelector<HTMLInputElement>('[name="color"]')!.value = colorFor((event.target as HTMLInputElement).value, this.object.parent);
       root.querySelector<HTMLInputElement>('[name="color"]')!.disabled = !(event.target as HTMLInputElement).value;
@@ -95,7 +103,7 @@ export class ScannerPanel extends SceneWindow {
     this.busy = false;
   }
 
-  static override DEFAULT_OPTIONS: typeof foundry.applications.api.ApplicationV2.DEFAULT_OPTIONS = {classes: ["pneuma-scanner", "pneuma-scanner-panel"], window: {title: "Scanner — Access Points", resizable: true}, position: {width: 1140, height: "auto"}};
+  static override DEFAULT_OPTIONS: typeof foundry.applications.api.ApplicationV2.DEFAULT_OPTIONS = {classes: ["pneuma-scanner", "pneuma-scanner-panel"], window: {title: "Scanner — Access Points", resizable: true}, position: {width: 900, height: "auto"}};
   static override PARTS = {body: {template: `modules/${MODULE_ID}/templates/scanner.hbs`, scrollable: [".ap-list"]}};
 
   get runners() { return this.scene.tokens.filter((doc) => isNetrunner(doc) && (!this.playerOwnedOnly || isPlayerOwned(doc))); }
@@ -390,7 +398,7 @@ export function registerUI() {
     if (!game.user!.isGM || !doc || !isAP(doc)) return;
     root.querySelectorAll(".pneuma-ap-action").forEach(button => button.remove());
     root.classList.add("pneuma-ap-hud");
-    root.querySelectorAll<HTMLInputElement>(':is(button[data-action], .control-icon):not([data-action="config"]), .attribute, .palette, .status-effects').forEach((element) => { element.hidden = true; });
+    root.querySelectorAll<HTMLInputElement>('button[data-action], .control-icon, .attribute, .palette, .status-effects').forEach((element) => { element.hidden = true; });
     const column = root.querySelector<HTMLElement>(":scope > .col.left");
     if (!column) return;
     const add = (label: string, icon: string, callback: () => unknown) => {
@@ -411,7 +419,6 @@ export function registerUI() {
       add("Pulse access point", "fa-tower-broadcast", () => {
         return pulseAPs([doc]);
       });
-      add("Stop pulsing", "fa-stop", () => stopPulses([doc]));
     }
   });
   Hooks.on("getSceneControlButtons", (controls: SceneTools) => {

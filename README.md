@@ -148,7 +148,7 @@ Architecture Black ICE checks Speed on encounter, pursues its target and attacks
 
 In the NetArch editor, search by name, folder, or actor ID under **Defenders > NetArch Owners**. Select a result and click **Add Owner**, or drag the actor onto the list. Click **Save**, then **Rebuild NetSpace Scene** to apply roster changes. Removing an assignment leaves the actor and manually placed token intact. Previous single-token assignments migrate automatically.
 
-Owners see all floors, Root and passages. Their movement and Pathfinder discoveries never reveal floors to intruders. Native Black ICE ignores owners. Players can direct their Black ICE against owners, and waiting player Black ICE can ambush them.
+Owners see all floors, Root and passages. Their movement and Pathfinder discoveries never reveal floors to intruders. Owners can cross Passwalls without using Backdoor. The Password stays locked for intruders. Native Black ICE ignores owners. Players can direct their Black ICE against owners, and waiting player Black ICE can ambush them.
 
 - **Pre-placed defender** — Put the actor on a NetSpace floor with an active Interface role. No Meatspace token is required. The defender joins when a runner connects and stays on the map through resets and rebuilds. New GM drops of listed actors link to their world actors.
 - **Jack In** — Use a Meatspace token and an access point as usual. Both linked and unlinked tokens match by world actor ID. Range checks and jack-out work normally. Only the temporary avatar disappears on exit.
