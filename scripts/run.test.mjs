@@ -319,7 +319,9 @@ test("Warrior activates Armor free once, Swifty Clean keeps the best Cloak and c
   assert.equal(f.remaining,2);
   await assert.rejects(bonus(),/expired/);
   const cloak=()=>f.call(f.runner,"runActivity",f.net,{id:"cloak"});
-  await cloak();
+  await assert.rejects(f.call(f.gm,"runActivity",f.net,{id:"cloak"}),/Only the connected runner/);
+  await assert.rejects(f.call(f.solo,"runActivity",f.net,{id:"cloak"},f.run.id),/Only the connected runner/);
+  await f.call(f.gm,"runActivity",f.net,{id:"cloak"},f.run.id);
   assert.equal(f.run.session.cloak,15);
   assert.equal(f.remaining,1);
   await assert.rejects(cloak(),/Swifty Clean/);
@@ -1941,6 +1943,20 @@ test("two GM bodies and a resident use selected, current-turn and explicit conne
   assert.equal(f.net.tokens.get(token.id),token);
 });
 
+test("GM can safely jack out a player from the matching Meatspace token",async t=>{
+  const f=await fixture(t);
+  await f.command(f.runner,"join",f.body,f.ap);
+  const {id,avatarId}=f.run;
+  await assert.rejects(f.command(f.solo,"safeOut",f.body,undefined,undefined,id),/as GM/);
+  await assert.rejects(f.command(f.gm,"safeOut",{...f.body,uuid:"Scene.meat.Token.other"},undefined,undefined,id),/as GM/);
+  f.combat.nextTurn();
+  await assert.rejects(f.command(f.gm,"safeOut",f.body,undefined,undefined,id),/runner's turn/);
+  f.combat.nextTurn();
+  await f.command(f.gm,"safeOut",f.body,undefined,undefined,id);
+  assert.equal(f.run,null);
+  assert.equal(f.net.tokens.has(avatarId),false);
+});
+
 test("GM cannot end a party through one exit and departing targets release pending attacks",async t=>{
   const f=await controlFixture(t);
   const second=addRunnerBody(f,"solo",f.solo);
@@ -2708,4 +2724,6 @@ test("NET floor transitions share turn and pending-attack rules across menu, way
   assert.equal(step(300),undefined);
   await menu();
   assert.equal(avatar.x,300);
+  await f.call(f.gm,"runActivity",f.net,{id:"move",target:"a"},f.run.id);
+  assert.equal(avatar.x,100);
 });

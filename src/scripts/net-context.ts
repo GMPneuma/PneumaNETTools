@@ -250,7 +250,11 @@ function renderActions(root:HTMLElement, actions:MenuAction[]) {
   control.title=title;
   control.setAttribute("aria-label",title);
   control.setAttribute("aria-expanded","false");
-  control.innerHTML='<i class="fas fa-microchip" aria-hidden="true"></i>';
+  control.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <path d="M4 19h13v-8H4zm3-5h7m-7 2h3m7-2h4V5h-6M2 21h17"/>
+    <circle cx="12" cy="5" r="2"/>
+  </svg>`;
   const panel=actionPanel(title,actions);
   panel.hidden=true;
   group.append(control,panel);
@@ -336,7 +340,7 @@ function demonActions(clicked:TokenDocument):MenuAction[]{
   return actions;
 }
 
-function actionsFor(token:TokenDocument, user:User): MenuAction[] {
+function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction[] {
   const scene=token.parent;
   if (!scene) return [];
   if (get(token,"accessPoint")) return canSeeAccessPoint(token,user) ? accessPointInterface(token,user) : [];
@@ -358,13 +362,14 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
   }
   if(user.isGM)actions.push(...demonActions(token));
   const runners=runnersFor(scene);
+  const avatar=runners.find(member=>member.avatarId===token.id);
   const selected=runFor(scene);
-  // runFor can fall back to another party member. Only act for an explicitly selected avatar.
+  // A direct click identifies the runner. Acting on an object still requires a selected avatar.
   const controlled=canvas?.tokens?.controlled;
   const avatarDoc=controlled?.length===1 ? controlled[0]?.document : undefined;
   const actingForPlayer=user.isGM && avatarDoc?.parent===scene && avatarDoc.id===selected?.avatarId && isNetTarget(token);
-  const run=selected?.userId===user.id || actingForPlayer ? selected : undefined;
-  const avatar=runners.find(member=>member.avatarId===token.id);
+  const clickedRunner=user.isGM && directHit ? avatar : undefined;
+  const run=clickedRunner ?? (selected?.userId===user.id || actingForPlayer ? selected : undefined);
   if (user.isGM && avatar && (avatar.userId!==user.id || avatar.combatId)) {
     actions.push({gm:true,label:"Grant NET Actions",icon:"fa-plus",action:()=>grantNetActions(scene,avatar.avatarId)});
     if (avatar.userId!==user.id) actions.push({gm:true,label:"End Run",icon:"fa-power-off",action:()=>confirmEndRunner(scene,avatar.id)});
@@ -458,11 +463,13 @@ function actionsFor(token:TokenDocument, user:User): MenuAction[] {
       } else if (self && programClass!=="Attacker") add("activate-program","pnt-rez-glyph",undefined,item,"Rez "+item.name,undefined,reason);
     }
   }
-  if (self && !run.resident) actions.push(
-    {label:"View Body",icon:"fa-person",category:"movement",disabled:!physical,action:async()=>physical?.view()},
-    {label:"Jack Out",icon:"fa-right-from-bracket",category:"movement",reason:jackOutReason(scene,run.id),action:()=>runCommand(scene,"out",undefined,undefined,undefined,run.id)},
-    {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",category:"movement",action:()=>runCommand(scene,"unsafeOut",undefined,undefined,undefined,run.id)},
-  );
+  if (self && !run.resident) {
+    actions.push({label:"View Body",icon:"fa-person",category:"movement",disabled:!physical,action:async()=>physical?.view()});
+    if (run.userId===user.id) actions.push(
+      {label:"Jack Out",icon:"fa-right-from-bracket",category:"movement",reason:jackOutReason(scene,run.id),action:()=>runCommand(scene,"out",undefined,undefined,undefined,run.id)},
+      {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",category:"movement",action:()=>runCommand(scene,"unsafeOut",undefined,undefined,undefined,run.id)},
+    );
+  }
   return actions;
 }
 
@@ -508,7 +515,9 @@ export function configureNetTokenControls() {
 
     private canOpenAccessPointHud(event:TokenPointer) {
       const doc=this.document, user=game.user;
-      return !!user && !this.isOwner && this.isVisible && !this.isPreview &&
+      // The native owner handler can select the AP instead of the runner.
+      // Bind its HUD directly for GMs too, preserving the Meatspace selection.
+      return !!user && this.isVisible && !this.isPreview &&
         canvas?.activeLayer===canvas?.tokens && !canvas?.controls?.ruler?.active &&
         !(event as TokenPointer & {shiftKey?:boolean}).shiftKey &&
         canSeeAccessPoint(doc,user);
@@ -629,7 +638,7 @@ export function registerNetContext() {
       const run=runFor(scene);
       const target=hits.find(isNetTarget) ?? hits.find(doc=>doc.id===run?.avatarId) ?? hits[0] ?? scene.tokens.find(doc=>doc.id===run?.avatarId);
       if (!target?.object) return;
-      const actions=actionsFor(target,user);
+      const actions=actionsFor(target,user,hits.includes(target));
       if (!actions.length) return;
       menu=document.createElement("div");
       menu.id="pnt-net-menu-root";

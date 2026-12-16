@@ -305,6 +305,7 @@ test("network identity preserves ASCII art and local music follows the runner an
     await page.evaluate(async()=>{
       game.playlists=new Map([["music",{name:"Night",id:"music"}]]);
       game.playlists[Symbol.iterator]=game.playlists.values;
+      item.img="world/icon.webp";
       await openEditor();
     });
     await switchTab(page,"Configuration");
@@ -328,6 +329,7 @@ test("network identity preserves ASCII art and local music follows the runner an
     const preview=page.getByRole("button",{name:"Preview",exact:true});
     await preview.click();
     const terminal=page.locator(".pnt-terminal[open] pre");
+    assert.equal(await page.locator(".pnt-terminal[open] img").getAttribute("src"),"world/icon.webp");
     assert.equal(await terminal.textContent(),art);
     const size=await terminal.evaluate(el=>[el.clientWidth,el.scrollWidth,el.clientHeight,el.scrollHeight]);
     assert.ok(size[1]<=size[0]+1 && size[3]<=size[2]+1,JSON.stringify(size));
@@ -352,8 +354,7 @@ test("network identity preserves ASCII art and local music follows the runner an
     await page.locator(".pnt-expanded-welcome").waitFor({state:"hidden"});
     assert.equal(await editor.inputValue(),art+"\nLONGER LINE");
     await page.getByLabel("Welcome Message",{exact:true}).fill("   /\\\n  <  >  ");
-    await page.getByLabel("Choose network logo").click();
-    await page.evaluate(()=>artPicker.callback("world/logo.webp"));
+    assert.equal(await page.getByLabel("Choose network logo").count(),0);
     await page.getByLabel("Playlist",{exact:true}).selectOption("music");
     assert.ok(await page.getByLabel(/Keep playing/).isChecked());
     const config=page.locator(".pnt-editor-config");
@@ -422,7 +423,7 @@ test("network identity preserves ASCII art and local music follows the runner an
       await view(meat);
       game.user.id="runner";
       run.members=[{userId:"runner"}];
-      networkFor(net).keepPlaying=false;
+      item.flags["pneuma-nettools"].architecture.network.keepPlaying=false;
       await view(net);
       await view(meat);
       const intact=shared.playing && shared.effects[0]===existing && shared.effects.length===2;
@@ -505,15 +506,17 @@ test("Demon roster saves actors and starting floors independently of object slot
     await button("Add Demon").click();
     assert.ok(await button("Add Demon").isDisabled());
     assert.equal(await page.locator(".pnt-add-slot").count(),3);
-    assert.ok(await page.locator('.pnt-add-slot option[value="demon-imp"]').first().evaluate(option=>option.disabled));
+    assert.equal(await page.locator('.pnt-add-slot optgroup[label="Demon"]').count(),0);
     await switchTab(page,"Architecture");
     for(let i=1;i<6;i++)await button("Add floor").click();
     await switchTab(page,"Defenders");
     assert.ok(await button("Add Demon").isDisabled());
     await switchTab(page,"Architecture");
     await button("Add branch").click();
+    await button("Floor 1A").click();
     await switchTab(page,"Defenders");
     await button("Add Demon").click();
+    assert.equal(await roster.getByLabel("Demon 2 starting floor").locator("option:checked").textContent(),"Floor 7B");
     await roster.getByLabel("Demon 1 starting floor").selectOption({label:"Floor 2A"});
     await button("Save").click();
     await page.getByRole("status").getByText("Saved",{exact:true}).waitFor();
@@ -824,7 +827,7 @@ test("catalog defaults and placed architecture objects keep separate fields and 
           file: {defaults: {name: "Old floor", description: "Old file note", copy: "Copied", contents: "Old text"}},
           controlnode: {defaults: {dv: 8, controller: "Old owner", device: "Old device", operation: "Old operation"}},
         },
-        custom: [],
+        custom: [{id:"custom-demon", label:"Custom defender", group:"Custom", template:"demon", art:"icons/svg/mystery-man.svg", fields:[]}],
       });
     });
     const button = name => page.getByRole("button", {name, exact: true});
@@ -958,10 +961,24 @@ test("catalog defaults and placed architecture objects keep separate fields and 
     for(let i=1;i<7;i++)await button("Add floor").click();
     await button("Floor 2A").click();
     assert.equal(await page.locator('optgroup[label="Black ICE"] option[value="blackice"]').count(),0);
+    assert.equal(await page.locator('optgroup[label="Demon"], option[value="custom-demon"]').count(),0);
     await add(1, "ice-asp", "2A");
-    await add(2, "demon", "2A");
-    await add(3, "demon-imp", "2A");
+    assert.equal(await placement(1).locator('optgroup[label="Demon"], option[value="custom-demon"]').count(),0);
+    await button("Save").click();
+    await page.getByRole("status").getByText("Saved", {exact:true}).waitFor();
+    await page.evaluate(async () => {
+      await editor.close();
+      const {objectCatalog} = await import("/scripts/architecture-catalog.js");
+      const {newFloorObject} = await import("/scripts/architecture-model.js");
+      const floor = item.flags["pneuma-nettools"].architecture.floors.find(f => f.depth === 2);
+      const catalog = objectCatalog();
+      for (const kind of ["demon", "demon-imp"]) floor.slots.push(newFloorObject(catalog.find(entry => entry.id === kind)));
+      await openEditor();
+    });
+    await button("Floor 2A").click();
     const ice = placement(1), demon = placement(2), imp = placement(3);
+    assert.deepEqual(await demon.locator('optgroup[label="Demon"] option').allTextContents(), ["Demon"]);
+    assert.equal(await imp.locator('.pnt-object-type option:checked').evaluate(option => option.value === "demon-imp" && option.disabled), true);
     assert.deepEqual(await placedFields(ice), ["name"]);
     await demon.getByLabel("NET Actions", {exact:true}).fill("2");
     for (const card of [demon,imp]) assert.equal(await card.getByLabel("Control Nodes", {exact:true}).count(), 0);
@@ -1253,8 +1270,8 @@ test("editor header edits the item and opens only its associated NET scene",asyn
     assert.equal(await sceneActions.isVisible(),true);
     for (const width of [380,560,920]) {
       await shell.evaluate((el,w)=>{el.closest(".application").style.width=w+"px";},width);
-      const [group,reload]=await Promise.all([sceneActions.boundingBox(),button("Reload").boundingBox()]);
-      assert.ok(group.x+group.width<=reload.x && Math.abs(group.y+group.height/2-reload.y-reload.height/2)<2);
+      const [group,revert]=await Promise.all([sceneActions.boundingBox(),button("Revert").boundingBox()]);
+      assert.ok(group.x+group.width<=revert.x && Math.abs(group.y+group.height/2-revert.y-revert.height/2)<2);
       assert.ok(await shell.locator(".pnt-editor-footer").evaluate(el=>el.scrollWidth<=el.clientWidth));
     }
     await page.evaluate(async()=>{
@@ -1266,8 +1283,12 @@ test("editor header edits the item and opens only its associated NET scene",asyn
         sheet:{render:async force=>{if(force===true)actions.push("config:net");}}};
       game.scenes={contents:[meat,net],viewed:meat,find(test){return this.contents.find(test);}};
       item.img="icons/svg/net.svg";
+      item.flags["pneuma-nettools"]={architecture:{version:2,floors:[],network:{logo:"world/old-logo.webp"}}};
+      window.fromUuidSync=()=>item;
+      window.netLogo=async()=> (await import("/scripts/network.js")).networkFor(net).logo;
       await editor.close();await openEditor();
     });
+    assert.equal(await page.evaluate(()=>netLogo()),"world/old-logo.webp");
     await button("Config Scene").click();
     await switchTab(page,"Configuration");
     await button("View Scene").click();
@@ -1307,6 +1328,7 @@ test("editor header edits the item and opens only its associated NET scene",asyn
     await button("Save").click();
     await page.waitForFunction(()=>item.name==="Lobby Net" && item.img==="worlds/test/lobby.webp");
     assert.equal(await page.evaluate(()=>item.flags["pneuma-nettools"].architecture.rootArt),"worlds/test/root.webp");
+    assert.equal(await page.evaluate(()=>netLogo()),"worlds/test/lobby.webp");
     const header=await shell.locator(".pnt-editor-toolbar").boundingBox();
     assert.ok(header.height<=64,"the full desktop header fits in a compact strip");
     assert.equal(await shell.locator(".pnt-dirty").isVisible(),false);
@@ -1315,15 +1337,18 @@ test("editor header edits the item and opens only its associated NET scene",asyn
     assert.ok(previewBox.width>=300 && previewBox.width===(await select.boundingBox()).width);
     assert.ok(await rootArt.isVisible());
     await name.fill("Discard me");
-    await button("Reload").click();
+    const revert=button("Revert");
+    assert.equal(await revert.getAttribute("title"),"Restore last saved version");
+    await revert.click();
     const confirm=page.getByRole("dialog");
     assert.deepEqual(await confirm.getByRole("button").allTextContents(),["Cancel","Discard Changes"]);
     assert.equal(await confirm.evaluate(el=>el.contains(document.activeElement) && document.activeElement.textContent==="Cancel"),true);
     await page.keyboard.press("Enter");
     assert.equal(await name.inputValue(),"Discard me");
-    await button("Reload").click();
+    await revert.click();
     await confirm.getByRole("button",{name:"Discard Changes"}).click();
     assert.equal(await name.inputValue(),"Lobby Net");
+    assert.equal(await page.getByRole("status").textContent(),"Reverted to saved version");
     await page.evaluate(async()=>{game.user.isGM=false;await editor.render();});
     assert.equal(await button("Config Scene").isDisabled(),true);
     assert.equal(await button("View Scene").isEnabled(),true);

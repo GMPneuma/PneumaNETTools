@@ -68,8 +68,7 @@
 .pnt-editor-config .pnt-pane-title, .pnt-demons .pnt-pane-title { grid-column:1/-1; }
 .pnt-editor-config { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:12px; }
 .pnt-editor-config section { grid-template-columns:minmax(0,1fr); gap:8px; padding:12px; }
-.pnt-editor-config :is(.pnt-appearance,.pnt-network) { grid-template-columns:minmax(0,1fr) 4rem; gap:8px 12px; }
-.pnt-network .pnt-root-controls { grid-column:2; grid-row:2; }
+.pnt-editor-config .pnt-appearance { grid-template-columns:minmax(0,1fr) 4rem; gap:8px 12px; }
 .pnt-network > .pnt-header-field { align-content:start; }
 .pnt-welcome-field, .pnt-composer { min-width:0; }
 .pnt-welcome-field { grid-column:1/-1; }
@@ -660,7 +659,11 @@
 }
 #token-hud .pnt-interface-control { position: relative; pointer-events: auto; }
 #token-hud .pnt-interface-control > .control-icon { margin: 0; }
-#token-hud .pnt-interface-control > .control-icon > i { color: var(--pneuma-cth-icon-color, currentColor); }
+#token-hud .pnt-interface-control > .control-icon > svg {
+  width: 1em;
+  height: 1em;
+  color: var(--pneuma-cth-icon-color, currentColor);
+}
 #token-hud .pneuma-self-menu.pnt-interface-menu {
   position: absolute;
   inset: 0 auto auto calc(100% + 5px);

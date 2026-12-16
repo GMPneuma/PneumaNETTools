@@ -304,9 +304,11 @@ export function accessPointInterface(point: TokenDocument, user: User) {
   const controlled = (canvas?.tokens?.controlled ?? []).map(token=>token.document)
     .filter(body=>body.parent===scene && body!==point && !accessPointData(body)?.accessPoint);
   const assigned = scene.tokens.filter(token=>!!user.character && token.actorId===user.character.id);
+  const connected=new Set(Array.from(game.scenes ?? []).flatMap(net=>runnersFor(net).map(member=>member.bodyUuid)));
+  const available=(body:TokenDocument)=>!body.uuid || !connected.has(body.uuid);
   let blocked: ReturnType<typeof options> = [];
   function options(bodies: TokenDocument[]) {
-    return bodies.flatMap(body=>accessPointOptions(body,user)
+    return bodies.filter(available).flatMap(body=>accessPointOptions(body,user)
       .filter(entry=>entry.accessPoint===point).map(entry=>({...entry,body})));
   }
   for (const bodies of controlled.length ? [controlled] : [assigned,Array.from(scene.tokens)]) {
@@ -316,11 +318,12 @@ export function accessPointInterface(point: TokenDocument, user: User) {
     if (!blocked.length) blocked = entries;
   }
   if (blocked.length) return jackInActions(blocked[0]!.netScene,blocked);
+  const reason=controlled.length && !controlled.some(available) ? "The selected runner is already jacked in." : "Select an eligible Netrunner in range.";
   const actions: InterfaceAction[] = [
-    {label:"Jack In",icon:"fa-network-wired",reason:"Select an eligible Netrunner in range.",action:async()=>{}},
+    {label:"Jack In",icon:"fa-network-wired",reason,action:async()=>{}},
   ];
   if (stealthNetrunningAllowed()) actions.push(
-    {label:"Jack In (Stealth)",icon:"fa-user-secret",reason:"Select an eligible Netrunner in range.",action:async()=>{}});
+    {label:"Jack In (Stealth)",icon:"fa-user-secret",reason,action:async()=>{}});
   return actions;
 }
 
@@ -328,12 +331,18 @@ export function runnerInterface(body: TokenDocument): InterfaceAction[] {
   const user = game.user;
   if (!user || !body.actor?.testUserPermission(user,"OWNER")) return [];
   for (const scene of game.scenes ?? []) {
-    const run = runnersFor(scene).find(member=>member.bodyUuid===body.uuid && member.userId===user.id);
-    if (run) return [
+    const run = runnersFor(scene).find(member=>!member.resident && member.bodyUuid===body.uuid);
+    if (!run) continue;
+    const connectedUser=run.userId===user.id;
+    if (!connectedUser && !user.isGM) return [];
+    const exit:InterfaceAction={label:"Jack Out",icon:"fa-right-from-bracket",reason:jackOutReason(scene,run.id),
+      action:()=>runCommand(scene,connectedUser ? "out" : "safeOut",body,undefined,undefined,run.id)};
+    return [
       ...smithyOptions(body),
       {label:"View NetSpace",icon:"fa-network-wired",action:()=>view(scene,run.avatarId)},
-      {label:"Jack Out",icon:"fa-right-from-bracket",reason:jackOutReason(scene,run.id),action:()=>runCommand(scene,"out",body,undefined,undefined,run.id)},
-      {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",action:()=>runCommand(scene,"unsafeOut",body,undefined,undefined,run.id)},
+      exit,
+      ...(connectedUser ? [{label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",
+        action:()=>runCommand(scene,"unsafeOut",body,undefined,undefined,run.id)}] : []),
     ];
   }
   if (!eligibleBody(body,user) || !body.parent) return [];

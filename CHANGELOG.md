@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.6 - 2026-12-16
+
+- Let the connected player or GM safely jack out from **Interface** on the runner’s Meatspace token.
+- Show **NET Actions**, **Movement**, and available **Rez Programs** when a GM right-clicks a player’s NetSpace avatar. The runner’s turn and action limits apply.
+- Keep the runner selected when a GM right-clicks an owned Access Point. Skip already-connected runners in the entry choices.
+- Give the **Interface** button a distinct Deck Uplink icon.
+- Rename the NetArch editor’s **Reload** button to **Revert**. New roster Demons start on **Root** by default, with a choice of starting floor in the roster.
+- Use the NetArch item icon above NET Actions and in the welcome terminal. Keep existing custom logos until the GM chooses an icon in the editor header.
+
 ## 0.5.5 - 2026-12-15
 
 - NetArch owners can cross Passwalls without using Backdoor or unlocking the route for intruders. This applies to both pre-placed defenders and owners who jack in.

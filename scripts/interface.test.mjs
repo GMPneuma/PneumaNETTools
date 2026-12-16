@@ -473,8 +473,8 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
         "/systems/cyberpunk-red-core/modules/chat/cpr-chat.js":"export default {RenderRollCard:async roll=>calls.push(['scanner-card',roll.ability,roll.entityData.token])};",
         "/scripts/access.js": (await readFile(new URL("../dist/scripts/access.js",import.meta.url),"utf8"))
           .replace("export function accessPointOptions(body, user)", "function actualAccessPointOptions(body, user)")
-          + "\nexport const accessPointOptions=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet,blockedSight:!!window.apBlocked,outOfRange:!!window.apOutOfRange}]:[];",
-        "/scripts/run.js":"export const demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, runnersFor=s=>s===window.meat||s?.id==='linked-net'?[]:[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
+          + "\nexport const accessPointOptions=b=>b===window.bodyToken||b===window.secondNPC?[{accessPoint:apToken,netScene:linkedNet,blockedSight:!!window.apBlocked,outOfRange:!!window.apOutOfRange}]:[];",
+        "/scripts/run.js":"export const demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
         "/scripts/net-session.js":"export const enteredNetFloors=()=>new Set(), revealedNetFloors=()=>new Set(['room']), avatarRoom=()=>room, tokenRoom=(_scene,_token,position)=>_token.floor??(window.dragFloor&&position?.x>=100?dragFloor:room), adjacentRooms=()=>window.nextFloor?[nextFloor]:[], mapFor=s=>s.layout??(s!==window.meat), tokenObject=token=>token.marker, rootObject=token=>token.root, installedPrograms=()=>window.testPrograms??[], programProfile=(item,defs)=>defs.find(def=>def.id===item.id), activityActionCost=(_id,item)=>item.id==='worm' ? 3 : 1;",
         "/scripts/deck-actions.js":"export const smithyOptions=()=>[];",
         "/scripts/net-catalog.js":"export const openNetCatalog=async()=>{};",
@@ -726,8 +726,21 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
         {id:"worm",name:"Worm",system:{class:"booster",isRezzed:false}},
       ];
     });
-    await board.click({button:"right",position:{x:20,y:20}});
     const category=name=>page.getByRole("group",{name:"NET action categories"}).getByRole("button",{name,exact:true});
+    await page.evaluate(()=>{game.user={id:"gm",isGM:true,isActiveGM:true};canvas.tokens.controlled=[];});
+    await board.click({button:"right",position:{x:20,y:20}});
+    assert.deepEqual(await page.getByRole("group",{name:"NET action categories"}).getByRole("button").evaluateAll(
+      buttons=>buttons.map(button=>button.getAttribute("aria-label"))),["Rez Programs","NET Actions","Movement"]);
+    assert.equal(await netMenu.getByRole("button",{name:"End Run",exact:true}).isVisible(),true);
+    await category("Movement").click();
+    assert.equal(await netMenu.getByRole("button",{name:"Move to floor",exact:true}).isEnabled(),true);
+    await category("Rez Programs").click();
+    assert.equal(await netMenu.getByRole("button",{name:"Rez Shield",exact:true}).isEnabled(),true);
+    await category("NET Actions").click();
+    await netMenu.getByRole("button",{name:"Cloak",exact:true}).click();
+    assert.equal(await page.evaluate(()=>calls.at(-1).id),"cloak");
+    await page.evaluate(()=>{game.user={id:"runner"};});
+    await board.click({button:"right",position:{x:20,y:20}});
     assert.equal(await netMenu.getByRole("button",{name:"Cloak",exact:true}).isVisible(),true);
     assert.equal(await netMenu.getByRole("button",{name:"Jack Out",exact:true}).count(),0);
     await category("Rez Programs").click();
@@ -870,7 +883,62 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await open();
     await menu.getByRole("button",{name:"Jack In to Warehouse",exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>calls.slice(-2)),[["join","runner-body",undefined],"view-warehouse"]);
-    await page.evaluate(()=>{canvas.scene=meat;window.apBlocked=true;});
+    await page.evaluate(()=>{
+      canvas.scene=meat;
+      window.apMembers=[{id:"body-run",userId:"runner",bodyUuid:bodyToken.uuid}];
+      drawHud(bodyToken,true);
+    });
+    await open();
+    await menu.getByRole("button",{name:"Jack Out",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),["out","runner-body",undefined]);
+    await page.evaluate(()=>{
+      window.playerUser=game.user;
+      game.user={id:"gm",isGM:true};
+      bodyToken.object.controlled=true;
+      canvas.tokens.controlled=[bodyToken.object];
+      drawHud(bodyToken,true);
+    });
+    await open();
+    await menu.getByRole("button",{name:"Jack Out",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),["safeOut","runner-body",undefined]);
+    await page.evaluate(()=>{game.user=playerUser;bodyToken.object.controlled=false;canvas.tokens.controlled=[];});
+    // GM right-clicks an owned AP while a different NPC is already connected.
+    await page.evaluate(()=>{
+      canvas.scene=meat;
+      window.originalUser=game.user;
+      game.user={id:"gm",isGM:true};
+      window.apMembers=[{userId:"gm",bodyUuid:bodyToken.uuid}];
+      window.secondNPC=attach(meat,{id:"second",uuid:"Scene.body.Token.second",actorId:"npc2",actor:{id:"npc2"}});
+      meat.tokens.push(secondNPC);
+      canvas.tokens.controlled=[secondNPC.object];
+      const point=new CONFIG.Token.objectClass(meat,"ap");
+      point.document=apToken;
+      point.isOwner=true;
+      const event={stopPropagation(){}};
+      point._onClickRight(event);
+      point._onUnclickRight(event);
+      if (canvas.tokens.hud.object!==point) throw Error("GM AP HUD did not bind directly");
+    });
+    await open();
+    await menu.getByRole("button",{name:"Jack In",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.slice(-2)),[["join","second","ap"],"view-net"]);
+    assert.deepEqual(await page.evaluate(async()=>{
+      const {accessPointInterface}=await import("/scripts/interface.js");
+      canvas.scene=meat;
+      canvas.tokens.controlled=[bodyToken.object];
+      const blocked=accessPointInterface(apToken,game.user)[0].reason;
+      canvas.tokens.controlled=[];
+      await accessPointInterface(apToken,game.user)[1].action();
+      return [blocked,calls.at(-2)];
+    }),["The selected runner is already jacked in.",["joinStealth","second","ap"]]);
+    await page.evaluate(()=>{
+      game.user=originalUser;
+      meat.tokens.pop();
+      delete window.secondNPC;
+      delete window.apMembers;
+      canvas.scene=meat;
+      window.apBlocked=true;
+    });
     await board.click({button:"right",position:{x:92,y:62}});
     const apInterface=hud.locator(":scope > .col.right > .pnt-interface-control");
     assert.equal(await fallback.count(),0);
@@ -980,8 +1048,8 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.equal((await actionHud.boundingBox()).y,93);
     assert.equal((await actionHud.boundingBox()).x,140);
     await page.evaluate(()=>{
-      const network={publicName:"Data Inc",logo:"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",welcome:"  <test>\n   |  |"};
-      window.fromUuidSync=uuid=>uuid==="Item.arch" ? {flags:{"pneuma-nettools":{architecture:{network}}}} : null;
+      const network={publicName:"Data Inc",welcome:"  <test>\n   |  |"};
+      window.fromUuidSync=uuid=>uuid==="Item.arch" ? {img:"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",flags:{"pneuma-nettools":{architecture:{network}}}} : null;
       network.playlistId="music";
       linkedNet.flags["pneuma-nettools"].run={members:[run],watchers:["spectator"]};
       const prefs=new Map();
@@ -1000,6 +1068,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     const heading=actionHud.locator(".pnt-network-heading");
     await heading.waitFor({timeout:3000});
     assert.equal(await heading.textContent(),"Data Inc");
+    assert.equal(await welcome.locator("img").getAttribute("src"),await heading.locator("img").getAttribute("src"));
     assert.equal(await heading.locator("img").getAttribute("src"),"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>");
     assert.ok((await heading.boundingBox()).y<(await actionHud.locator("output").boundingBox()).y);
     await welcome.getByRole("button",{name:"Close welcome"}).click({timeout:3000});

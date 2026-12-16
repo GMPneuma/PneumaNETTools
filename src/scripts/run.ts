@@ -953,7 +953,9 @@ async function processCommand(command: Command, user: User) {
     if (!user.isGM) throw Error("Only a GM can end another runner's connection.");
     return leaveRun(scene,run);
   }
-  if ((command.action==="out" || command.action==="unsafeOut") && (user.isGM || run.userId===user.id) &&
+  const gmSafeExit=command.action==="safeOut" && user.isGM && !run.resident && command.bodyUuid===run.bodyUuid;
+  if (command.action==="safeOut" && !gmSafeExit) throw Error("Select the connected runner's Meatspace token as GM.");
+  if ((command.action==="out" || command.action==="unsafeOut" || gmSafeExit) && (user.isGM || run.userId===user.id) &&
       (!body?.actor || !runAvatar(scene,run))) return leaveRun(scene,run);
   if (run.exiting) throw Error("Unsafe Jack Out in progress.");
   if (command.action==="unsafeOut") {
@@ -961,9 +963,9 @@ async function processCommand(command: Command, user: User) {
     if (pendingIce(scene,run) || run.session?.exchange) throw Error("Resolve the pending check first.");
     return startUnsafeExit(scene,run,"The runner disconnected without a safe exit.");
   }
-  if (command.action === "out") {
-    if (user.isGM && run.userId !== user.id) return leaveRun(scene,run);
-    if (run.userId !== user.id || body?.actor && !body.actor.testUserPermission(user,"OWNER"))
+  if (command.action === "out" || gmSafeExit) {
+    if (!gmSafeExit && user.isGM && run.userId !== user.id) return leaveRun(scene,run);
+    if ((!gmSafeExit && run.userId !== user.id) || body?.actor && !body.actor.testUserPermission(user,"OWNER"))
       throw Error("Only the connected runner can take NET Actions.");
     if (!body?.actor) return leaveRun(scene,run);
     if (run.session?.exchange) throw Error("Resolve the pending NET attack first.");
@@ -973,8 +975,8 @@ async function processCommand(command: Command, user: User) {
     const row=combat && runnerCombatant(combat,run);
     return spend(row ? combat : undefined,row,body.actor,()=>leaveRun(scene,run,true));
   }
-  const targeted=command.action==="backdoor" || (command.action==="act" && !!command.activity?.target && command.activity.id!=="move");
-  if (!canActForRunner(run,user,targeted && command.runId===run.id) || !body?.actor?.testUserPermission(user, "OWNER")) throw Error("Only the connected runner can take NET Actions.");
+  const explicitRun=command.runId===run.id && (command.action==="backdoor" || command.action==="act");
+  if (!canActForRunner(run,user,explicitRun) || !body?.actor?.testUserPermission(user, "OWNER")) throw Error("Only the connected runner can take NET Actions.");
   if(command.action==="entryBonus")return takeEntry(scene,run,body.actor,command);
   const moving=command.action==="act" && command.activity?.id==="move";
   const blocked=moving ? floorChangeBlock(scene,run,avatarRoom(scene,run)?.id) : pendingIce(scene,run) ? pendingIceMessage : undefined;
@@ -1088,13 +1090,13 @@ export async function respondToNetAttack(scene:Scene,runId:string,messageId:stri
     rollOptions,turnKey:"",bodyUuid:null,accessPointUuid:null,total:null});
 }
 
-function canActForRunner(run:NetRun,user:User|null|undefined,targeted:boolean) {
-  return user?.id===run.userId || (user?.isGM && targeted);
+function canActForRunner(run:NetRun,user:User|null|undefined,explicitRun:boolean) {
+  return user?.id===run.userId || (user?.isGM && explicitRun);
 }
 
 export async function runActivity(scene:Scene,activity:NonNullable<Command["activity"]>,runId?:string) {
   const run=runFor(scene,runId);
-  if (!run || !canActForRunner(run,game.user,runId===run.id && !!activity.target && activity.id!=="move")) throw Error("Only the connected runner can use this menu.");
+  if (!run || !canActForRunner(run,game.user,runId===run.id)) throw Error("Only the connected runner can use this menu.");
   const turn=turnKey(activeCombat(scene,run.combatId));
   const actor=bodyFor(scene,run.bodyUuid)?.actor;
   const program=activity.program ? installedPrograms(actor).find(item=>item.id===activity.program) : undefined;
@@ -1119,7 +1121,7 @@ export function endRunnerConnection(scene: Scene, runId: string) {
 
 let rolling = false;
 export async function runCommand(scene: Scene, action: Command["action"], body?: TokenDocument, accessPoint?: TokenDocument, event?: MouseEvent,runId?:string) {
-  const leaving=action==="out" || action==="unsafeOut";
+  const leaving=action==="out" || action==="safeOut" || action==="unsafeOut";
   const run=leaving && body && !runId ? runnersFor(scene).find(member=>member.bodyUuid===body.uuid) : runFor(scene,runId);
   if ((runId!==undefined || leaving) && !run) throw Error("The run changed. Open NETTools again.");
   if (leaving && !body && !runId && (run?.userId!==game.user?.id || run?.resident) && runnersFor(scene).length>1)

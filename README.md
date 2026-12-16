@@ -40,7 +40,7 @@ Open a native NET Architecture item and click **Edit NET Architecture**. A GM ca
 
 **Architecture** opens first. Switch to **Defenders** for Owners and Demons or **Configuration** for network identity, music, scene artwork and Pathfinder. Edits stay in the draft as you switch tabs. A dot beside the name marks unsaved changes. **Save** applies all tabs together.
 
-Under **Network Identity**, set a player-facing **Public Name** and **Logo** for NETTools. The GM dashboard keeps the original item name. The logo and public name appear above NET Actions. On Jack In, a nonblank **Welcome Message** opens a private terminal for the runner. These settings take effect on Save without rebuilding the map.
+Under **Network Identity**, set a player-facing **Public Name**. The GM dashboard keeps the original item name. The NetArch item icon and public name appear above NET Actions and in the welcome terminal. Existing custom logos remain until you choose an icon in the editor header. This updates the logo immediately and leaves Root artwork unchanged. On Jack In, a nonblank **Welcome Message** opens a private terminal for the runner. These settings take effect on Save without rebuilding the map.
 
 Use **Expand editor** and the 80-column ruler to align ASCII art. Both editors move text past column 80 onto the next line as you type or paste. **Preview** shows the unsaved message in the same 80-column, 24-line terminal players see. Enable **Typewriter** for a gradual reveal that players can click to skip. Reduced motion disables typing and cursor blinking.
 
@@ -55,7 +55,7 @@ NET music uses Foundry’s playlist order and per-track Repeat and volume settin
 - For a Control Node, **Link to Token** lists tokens on the linked Meatspace scene. Choose **None** for an unlinked node. On a GM-managed NetArch, taking control grants the player **Owner** on the token's base actor. This can affect every token using that actor. Use a separate actor for each independently controlled device.
 - Losing the last node for an actor or jacking out for any reason restores the player's previous permission. Unsafe Jack Out releases all of the runner's nodes immediately, even while Black ICE damage is pending. Existing owners keep their access. A Demon takeover releases the player's grant without assigning a new player.
 - Select a floor and click **Add floor** to continue its path or **Add branch** to fork there. Native items record only a floor number and a branch letter, so NETTools infers the initial connections when opening an existing item. The Root follows the deepest endpoint (the highest floor number). Open **Floor options** (⋯) to remove the selected floor or choose **Set as Root** when endpoints tie. The Root leaves all three object slots available.
-- Use **Catalog** to manage reusable types. Choose a named Black ICE or create a custom Black ICE type. Demon floor objects use the catalog's stats. To run a Demon using an actor's Interface and NET Actions, add it to the **Demons** roster.
+- Use **Catalog** to manage reusable types. Choose a named Black ICE or create a custom Black ICE type. Add new Demons through **Defenders > Demons**. Existing Demon floor objects use the catalog's stats.
 - **Add custom object** creates a reusable type. Its **Type label** appears in the object picker. For each extra property, choose **Placed object** to enter its value in the NetArch editor, or **Catalog type** to provide one fixed value shared by that type.
 - To make a custom Black ICE, select **Black ICE** as its **Item type** and link a world Actor for its artwork and PER, SPD, ATK, DEF, and REZ. Choose **Anti-Personnel** for brain damage or **Anti-Program** for REZ damage. Damage accepts a number or dice such as `2d6+1` and can be left blank for effect-only attacks.
 - Use **Add effect** to combine effects on a hit. Select any of the ten character stats for a shared rolled modifier, or add separate effects for different amounts or durations. You can also modify NET checks while the ICE is rezzed, change the runner's next-turn NET Actions, block deeper movement or safe jack-out, derez or destroy programs, ignite the runner, force unsafe jack-out, or add instructions for the GM. Anti-Program also offers destruction at zero REZ.
@@ -155,7 +155,7 @@ Owners see all floors, Root and passages. Their movement and Pathfinder discover
 
 ## Demons
 
-In the NetArch editor, select a floor, choose a world Demon actor in **Defenders > Demons**, and click **Add Demon**. Change the starting floor in the roster or use the trash button to remove an entry. Click **Save**, then **Rebuild NetSpace Scene** to place independent tokens on the linked NET scene. The GM controls their turns.
+In the NetArch editor, choose a world Demon actor in **Defenders > Demons** and click **Add Demon**. New Demons start on the Root floor. Change the starting floor in the roster or use the trash button to remove an entry. Click **Save**, then **Rebuild NetSpace Scene** to place independent tokens on the linked NET scene. The GM controls their turns.
 
 Each group of up to six floors allows one Demon. Branch floors and existing Demon floor objects count toward the limit. Roster entries leave all three object slots free. Removing a starting floor moves its roster entries to Root. If the new limit is exceeded, remove excess Demons or add floors before saving.
 

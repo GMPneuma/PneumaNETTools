@@ -7,9 +7,10 @@ import { archiveBackground, backgroundChoices, meatspaceBackground, meatspaceBac
 import { architectureScenes, hasExistingBackground, rebuildNetSpaceScene } from "./architecture-scene.js";
 import { openNetCatalog } from "./net-catalog.js";
 import { artwork } from "./architecture-catalog-ui.js";
+import { withNetworkIcon } from "./network.js";
 import { showWelcome } from "./welcome.js";
 import {
-  addFloor, needsRebuild, canEditArchitecture, newFloorObject, normalizeRoot, readArchitecture, removeFloor, rootCandidates, saveArchitecture,
+  addFloor, needsRebuild, canEditArchitecture, newFloorObject, normalizeRoot, readArchitecture, removeFloor, rootCandidates, saveArchitecture, setArchitectureIcon,
   demonCapacity, isDemonEntry, type ArchDraft, type ArchFloor, type FloorObject,
 } from "./architecture-model.js";
 
@@ -129,7 +130,8 @@ function catalogSelect(catalog: CatalogEntry[], label: string, current: FloorObj
   select.add(placeholder);
   const groups = new Map<string, HTMLOptGroupElement>();
   for (const entry of catalog) {
-    if (entry.id === "blackice" && current?.kind !== entry.id) continue;
+    const unavailable = entry.id === "blackice" || isDemonEntry(entry);
+    if (unavailable && current?.kind !== entry.id) continue;
     let group = groups.get(entry.group);
     if (!group) {
       group = node("optgroup");
@@ -138,13 +140,13 @@ function catalogSelect(catalog: CatalogEntry[], label: string, current: FloorObj
       select.append(group);
     }
     const option = new Option(entry.label, entry.id);
-    option.disabled = entry.id === "blackice";
+    option.disabled = unavailable;
     group.append(option);
   }
   select.value = current && catalog.some(entry => entry.id === current.kind) ? current.kind : "";
   select.addEventListener("change", () => {
     const entry = catalog.find(candidate => candidate.id === select.value);
-    if (entry) choose(entry);
+    if (entry && !select.selectedOptions[0]?.disabled) choose(entry);
   });
   return select;
 }
@@ -385,13 +387,13 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     if(!actors.length)add.add(new Option("No Demon actors",""));
     const create=button("Add Demon","fa-plus",()=>void this.act(async()=>{
       if(!add.value || demonCapacity(this.draft,catalog).count>=limit)return;
-      this.draft.demons.push({actorUuid:add.value,floorId:this.selected ?? this.draft.rootId!});
+      this.draft.demons.push({actorUuid:add.value,floorId:this.draft.rootId!});
       this.changed();
       await this.redraw();
     }));
     create.disabled=add.disabled=!actors.length || count>=limit;
     create.title=!actors.length ? "Create a Demon actor first." : count>=limit ?
-      "One Demon per six floors. Add more floors to increase capacity." : "Start on the selected floor.";
+      "One Demon per six floors. Add more floors to increase capacity." : "Start on the Root floor.";
     roster.append(add,create);
     for(const floor of new Set(placed)){
       const jump=button(location(floor)+" ("+placed.filter(f=>f===floor).length+")","fa-layer-group",()=>void this.act(async()=>{
@@ -629,7 +631,6 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
   }
 
   private slots(floor: ArchFloor, catalog: CatalogEntry[]) {
-    const {count,limit}=demonCapacity(this.draft,catalog);
     const slots = node("div", "pnt-object-slots");
     slots.addEventListener("input", event => {
       if (!(event.target instanceof HTMLInputElement) || event.target.dataset.property !== "name") return;
@@ -650,10 +651,6 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
           selects[object ? index : floor.objects.length - 1]?.focus({preventScroll: true});
         });
       });
-      if(count>=limit && !(name && isDemonEntry(name))){
-        for(const option of select.options)
-          if(catalog.some(entry=>entry.id===option.value && isDemonEntry(entry)))option.disabled=true;
-      }
       if (!object) {
         const empty = node("label", "pnt-add-slot");
         empty.append(node("i", "fas fa-plus"), node("span", "", "Add object"), select);
@@ -749,14 +746,14 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     return detail;
   }
 
-  private async reload() {
+  private async revert() {
     if (this.dirty && !await this.confirmDiscard()) return;
     this.draft = editorDraft(this.item);
     this.discovery=discoveryFor(this.item.uuid);
     this.discoveryChanged=false;
     if (!this.draft.floors.some(floor => floor.id === this.selected)) this.selected = this.draft.floors[0]?.id ?? null;
     this.dirty = false;
-    this.displayStatus("Reloaded");
+    this.displayStatus("Reverted to saved version");
     await this.redraw();
   }
 
@@ -799,14 +796,10 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       const picker = new foundry.applications.apps.FilePicker({
         type:"image", current:current ?? "",
         callback:path=>void this.act(async()=>{
-          if (!path || !this.rendered || draft !== this.draft || this.item.img === path) return;
+          if (!path || !this.rendered || draft !== this.draft || (this.item.img === path && !draft.network.logo)) return;
           this.setSaving(true);
           try {
-            if (!canEditArchitecture(this.item)) throw Error("You no longer have permission to edit this item.");
-            if (this.item.img !== current) throw Error("The item image changed. Choose the artwork again.");
-            const updated = await this.item.update({img:path});
-            if (!updated && this.item.img !== path) throw Error("Foundry did not save the item image.");
-            draft.img = draft.originalItem.img = this.item.img;
+            await setArchitectureIcon(this.item,draft,path);
             this.displayStatus(this.dirty ? "Unsaved changes" : "Item image saved");
           } finally {
             this.setSaving(false);
@@ -843,12 +836,6 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     name.placeholder=draft.name;
     name.value=network.publicName;
     name.oninput=()=>{network.publicName=name.value;this.changed();};
-    const logo=node("div","pnt-root-controls");
-    logo.append(node("strong","","Logo"),artwork(network.logo || undefined,draft.img || "icons/svg/item-bag.svg",path=>{
-      if (!this.rendered || draft!==this.draft) return;
-      network.logo=path ?? "";
-      this.changed();
-    },false,"Choose network logo"));
     const welcome=node("textarea");
     welcome.rows=4;
     welcome.cols=80;
@@ -878,7 +865,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     typing.onchange=()=>{network.typewriter=typing.checked;this.changed();};
     const animation=node("label");
     animation.append(typing,"Typewriter");
-    const preview=button("Preview","fa-eye",()=>showWelcome(network,true));
+    const preview=button("Preview","fa-eye",()=>showWelcome(withNetworkIcon(network,this.item.img),true));
     const expanded=node("dialog","pnt-expanded-welcome");
     expanded.setAttribute("aria-label","Edit Welcome Message");
     const container=node("div","pnt-welcome-field");
@@ -915,7 +902,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     };
     const toggle=node("label","pnt-keep-playing");
     toggle.append(keep,"Keep playing in Meatspace while jacked in");
-    panel.append(field("Public Name",name),logo,container);
+    panel.append(field("Public Name",name),container);
     const music=node("section","pnt-music");
     music.append(node("h2","pnt-pane-title","Music"),field("Playlist",playlist),toggle);
     return {panel,music};
@@ -1117,8 +1104,9 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     if (game.user?.isGM) footer.append(button("Catalog","fa-book-open",()=>void this.act(async()=>{
       await openNetCatalog("objects",()=>{if (this.rendered) void this.redraw();});
     })));
-    footer.append(scene.actions,status,
-      button("Reload","fa-rotate-left",()=>void this.act(()=>this.reload())),
+    const revert=button("Revert","fa-rotate-left",()=>void this.act(()=>this.revert()));
+    revert.title="Restore last saved version";
+    footer.append(scene.actions,status,revert,
       button("Save","fa-floppy-disk",()=>void this.act(()=>this.save())));
     shell.append(footer);
     this.updateBusyControls(shell);

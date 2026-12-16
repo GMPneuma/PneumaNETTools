@@ -1,10 +1,15 @@
 export interface Network {
   publicName:string;
-  logo:string;
+  logo?:string; // Legacy override, retired when the GM selects an item icon.
   welcome:string;
   typewriter?:boolean;
   playlistId:string;
   keepPlaying:boolean;
+}
+
+export function withNetworkIcon(network:Network|undefined,icon:unknown):Network {
+  return {publicName:"",welcome:"",playlistId:"",keepPlaying:true,...network,
+    logo:network?.logo || (typeof icon==="string" ? icon : "")};
 }
 
 export function networkFor(scene:Scene):Network|undefined {
@@ -13,7 +18,8 @@ export function networkFor(scene:Scene):Network|undefined {
   if (!uuid || typeof fromUuidSync!=="function") return;
   const item=fromUuidSync(uuid);
   if (!item) return;
-  return foundry.utils.getProperty(item,"flags.pneuma-nettools.architecture.network") as Network|undefined;
+  const network=foundry.utils.getProperty(item,"flags.pneuma-nettools.architecture.network") as Network|undefined;
+  return withNetworkIcon(network,foundry.utils.getProperty(item,"img"));
 }
 
 export function networkName(scene:Scene) {

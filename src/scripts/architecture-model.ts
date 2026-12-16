@@ -278,7 +278,7 @@ export function readArchitecture(item: Item): ArchDraft {
   }
   if (!floors.length) floors.push({ id: freshId(), parentId: null, depth: 1, branch: "a", objects: [] });
   const draft: ArchDraft = { ownerActorIds:[...new Set(layout?.ownerActorIds ?? [])],
-    network:{publicName:"",logo:"",welcome:"",playlistId:"",keepPlaying:true,...layout?.network},
+    network:{publicName:"",welcome:"",playlistId:"",keepPlaying:true,...layout?.network},
     demons:structuredClone(layout?.demons ?? []), entranceSide: entranceSides.find(side=>side===layout?.entranceSide) ?? "left", name:item.name, img:item.img, originalItem:{name:item.name,img:item.img}, ...(layout?.background ? {background:resolveBackground(layout.background)} : {}), ...(typeof layout?.rootArt === "string" ? {rootArt:layout.rootArt} : {}), ...(layout?.gridColor ? {gridColor:layout.gridColor} : {}), floors, rootId: layout?.rootId ?? null, revision };
   normalizeRoot(draft);
   return draft;
@@ -433,6 +433,23 @@ export function canEditArchitecture(item: Item): boolean {
 }
 
 const saving = new WeakSet<Item>();
+export async function setArchitectureIcon(item:Item,draft:ArchDraft,path:string) {
+  if (!canEditArchitecture(item)) fail("You no longer have permission to edit this item.");
+  if (item.img!==draft.originalItem.img) fail("The item image changed. Choose the artwork again.");
+  const legacy=!!draft.network.logo;
+  if (legacy && snapshot(item).revision!==draft.revision)
+    fail("The architecture changed. Reload the item before replacing its logo.");
+  await item.update({img:path,...(legacy ? {[layoutPath+".network.logo"]:""} : {})});
+  if (item.img!==path) fail("Foundry did not save the item image.");
+  draft.img=draft.originalItem.img=item.img;
+  if (legacy) {
+    const saved=snapshot(item);
+    if (saved.layout?.network?.logo) fail("Foundry did not update the network logo.");
+    draft.network.logo="";
+    draft.revision=saved.revision;
+  }
+}
+
 export async function saveArchitecture(item: Item, draft: ArchDraft): Promise<ArchDraft> {
   if (!canEditArchitecture(item)) fail("You need edit permission on an unlocked NET Architecture item.");
   if (saving.has(item)) fail("A save is already in progress for this item.");
