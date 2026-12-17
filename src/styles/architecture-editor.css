@@ -933,9 +933,8 @@ body > .pnt-net-hud-toggle {
 }
 .pnt-network-heading img { width:36px; height:36px; flex:none; object-fit:contain; border:0; }
 #pnt-net-action-hud .pnt-network-heading {
-  max-width:min(270px,70vw); padding-bottom:4px;
+  display:block; max-width:min(270px,70vw); font-size:18px; text-align:center;
 }
-#pnt-net-action-hud .pnt-network-heading i { flex:none; font-size:20px; color:#64f1df; }
 dialog.pnt-terminal[open] {
   inset:0; margin:auto; z-index:1000; pointer-events:auto; padding:14px 18px;
   width:max-content; min-width:min(320px,90vw); max-width:90vw; height:fit-content; max-height:85vh;
@@ -963,13 +962,19 @@ dialog.pnt-terminal pre[data-full-line]::after { margin-left:-1ch; height:2px; }
 #pnt-net-action-hud output { color: #ecfffd; font-size: 15px; }
 #pnt-net-action-hud { grid-template-columns:minmax(0,1fr); gap:8px; }
 #pnt-net-action-hud [hidden] { display:none; }
-#pnt-net-action-hud .pnt-net-panel-controls { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-#pnt-net-action-hud .pnt-net-panel-controls button {
-  width:26px; height:22px; padding:0; display:grid; place-items:center start;
-  color:inherit; background:none; border:0; box-shadow:none; pointer-events:auto;
-  font-size:inherit; line-height:1;
+#pnt-net-action-hud .pnt-net-panel-controls {
+  display:grid; grid-template-columns:minmax(44px,1fr) auto minmax(44px,1fr); align-items:center; gap:6px;
 }
-#pnt-net-action-hud .pnt-net-panel-controls .pnt-space-switcher { justify-items:end; }
+#pnt-net-action-hud .pnt-net-panel-logo {
+  display:grid; place-items:center; width:40px; height:40px; color:#64f1df; font-size:28px;
+}
+#pnt-net-action-hud .pnt-net-panel-logo img { width:inherit; height:inherit; object-fit:contain; border:0; }
+#pnt-net-action-hud .pnt-net-panel-controls button {
+  width:44px; height:44px; padding:0; display:grid; place-items:center start;
+  color:inherit; background:none; border:0; box-shadow:none; pointer-events:auto;
+  font-size:12px; line-height:1;
+}
+#pnt-net-action-hud .pnt-net-panel-controls .pnt-space-switcher { justify-self:end; justify-items:end; }
 #pnt-net-action-hud .pnt-net-panel-controls button:enabled { cursor:pointer; }
 #pnt-net-action-hud .pnt-net-panel-controls button:disabled { opacity:.55; }
 #pnt-net-action-hud .pnt-net-panel-controls button:is(:hover,:focus-visible):enabled { color:white; }
@@ -994,7 +999,7 @@ dialog.pnt-terminal pre[data-full-line]::after { margin-left:-1ch; height:2px; }
 }
 #pnt-net-action-hud .pnt-run-details button:enabled { cursor:pointer; text-decoration:underline; }
 #pnt-net-action-hud .pnt-run-details button:enabled:is(:hover,:focus-visible) { color:white; background:#487a8266; }
-#pnt-net-action-hud .pnt-run-details img { width:28px; height:28px; object-fit:contain; border:0; }
+#pnt-net-action-hud .pnt-run-details img { width:32px; height:32px; object-fit:contain; border:0; }
 #pneuma-crewtools-calendar .pnt-net-hud-toggle:is(:hover,:focus-visible) {
   text-shadow: 0 0 5px currentColor;
 }

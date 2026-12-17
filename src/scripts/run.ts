@@ -311,7 +311,12 @@ export function getNetActionReadout(token:TokenDocument) {
       blocked:!!run.session?.exchange,empty:remaining<=0,virusReason:undefined};
   }
   const run=scene && runnersFor(scene).find(member=>member.avatarId===token.id);
-  if (!scene || !user || !run || (!user.isGM && run.userId!==user.id)) return;
+  return scene && run ? getRunActionReadout(scene,run) : undefined;
+}
+
+export function getRunActionReadout(scene:Scene,run:NetRun) {
+  const user=game.user;
+  if (!user || (!user.isGM && run.userId!==user.id)) return;
   const {remaining,label,text,available}=actionBudget(scene,run);
   const blocked=!!run.exiting || pendingIce(scene,run) || !!run.session?.exchange;
   return {text:"NET Actions "+text,value:text,docked:true,description:blocked ? label+". Resolve the pending check first." : label,

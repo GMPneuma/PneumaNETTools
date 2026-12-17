@@ -474,7 +474,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
         "/scripts/access.js": (await readFile(new URL("../dist/scripts/access.js",import.meta.url),"utf8"))
           .replace("export function accessPointOptions(body, user)", "function actualAccessPointOptions(body, user)")
           + "\nexport const accessPointOptions=b=>b===window.bodyToken||b===window.secondNPC?[{accessPoint:apToken,netScene:linkedNet,blockedSight:!!window.apBlocked,outOfRange:!!window.apOutOfRange}]:[];",
-        "/scripts/run.js":"export const demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
+        "/scripts/run.js":"export const demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, getRunActionReadout=(_scene,member)=>game.user.isGM||game.user.id===member.userId?window.actionReadout:undefined, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
         "/scripts/net-session.js":"export const enteredNetFloors=()=>new Set(), revealedNetFloors=()=>new Set(['room']), avatarRoom=()=>room, tokenRoom=(_scene,_token,position)=>_token.floor??(window.dragFloor&&position?.x>=100?dragFloor:room), adjacentRooms=()=>window.nextFloor?[nextFloor]:[], mapFor=s=>s.layout??(s!==window.meat), tokenObject=token=>token.marker, rootObject=token=>token.root, installedPrograms=()=>window.testPrograms??[], programProfile=(item,defs)=>defs.find(def=>def.id===item.id), activityActionCost=(_id,item)=>item.id==='worm' ? 3 : 1, controlDeviceUuid=async(_scene,claim)=>claim.deviceUuid;",
         "/scripts/deck-actions.js":"export const smithyOptions=()=>[];",
         "/scripts/net-catalog.js":"export const openNetCatalog=async()=>{};",
@@ -1053,7 +1053,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await actionHud.waitFor({state:"detached"});
     assert.equal(await panelToggle.getAttribute("aria-expanded"),"false");
     await panelToggle.click();
-    await toMeat.click();
+    await toMeat.click({position:{x:4,y:4}});
     await toNet.waitFor();
     assert.equal(await toNet.locator(".fa-network-wired").count(),1);
     assert.equal(await panelToggle.locator(".fa-network-wired").count(),1);
@@ -1098,7 +1098,9 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     const heading=actionHud.locator(".pnt-network-heading");
     await heading.filter({hasText:"Data Inc"}).waitFor({timeout:3000});
     assert.equal(await heading.textContent(),"Data Inc");
+    assert.equal(await heading.locator("img, i").count(),0);
     const actionLine=actionHud.locator(".pnt-net-action-line");
+    await actionLine.waitFor({state:"visible"});
     assert.deepEqual(await actionHud.locator(":scope > div").evaluateAll(rows=>rows.map(row=>row.className)),
       ["pnt-network-heading","pnt-net-panel-controls","pnt-net-action-line","pnt-run-details"]);
     assert.equal(await actionLine.evaluate(row=>getComputedStyle(row).borderTopWidth), "1px");
@@ -1109,8 +1111,17 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     const switchIconBounds=await toMeat.locator("i").boundingBox();
     const actionsBounds=await actionLine.boundingBox();
     assert.ok(Math.abs(switchIconBounds.x+switchIconBounds.width-actionsBounds.x-actionsBounds.width)<1);
-    assert.equal(await welcome.locator("img").getAttribute("src"),await heading.locator("img").getAttribute("src"));
-    assert.equal(await heading.locator("img").getAttribute("src"),"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>");
+    const logo=actionHud.locator(".pnt-net-panel-logo img");
+    assert.equal(await welcome.locator("img").getAttribute("src"),await logo.getAttribute("src"));
+    assert.equal(await logo.getAttribute("src"),"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>");
+    const logoBounds=await logo.boundingBox();
+    const switchBounds=await toMeat.boundingBox();
+    const headingBounds=await heading.boundingBox();
+    assert.ok(Math.abs(logoBounds.x+logoBounds.width/2-actionsBounds.x-actionsBounds.width/2)<1);
+    assert.ok(headingBounds.y+headingBounds.height<logoBounds.y);
+    assert.equal(logoBounds.width,40);
+    assert.equal(logoBounds.height,40);
+    assert.ok(switchBounds.width>=44 && switchBounds.height>=44);
     assert.ok((await heading.boundingBox()).y<(await actionHud.locator("output").boundingBox()).y);
     await welcome.getByRole("button",{name:"Close welcome"}).click({timeout:3000});
     const mute=actionHud.getByRole("button",{name:"Mute NET music",exact:true});
@@ -1209,10 +1220,29 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await page.waitForFunction(()=>window.pan?.scene==="body");
     assert.deepEqual(await page.evaluate(()=>window.pan),{scene:"body",x:300,y:180,scale:1,duration:250});
     assert.equal(await page.evaluate(()=>window.selectedTurret),true);
-    await page.evaluate(()=>updateNet());
+    await page.evaluate(async()=>{
+      window.hiddenNetAvatar=linkedNet.tokens.get(run.avatarId);
+      linkedNet.tokens.delete(run.avatarId);
+      updateNet();
+      await new Promise(requestAnimationFrame);
+    });
     await file.waitFor({state:"visible"});
     assert.match(await turretArtwork.getAttribute("src"),/turret-art/);
     assert.equal(await actionHud.locator("output").textContent(),"0 / 3");
+    await page.evaluate(async()=>{
+      game.user={id:"gm",isGM:true};
+      canvas.tokens.controlled=[];
+      updateNet();
+      await new Promise(requestAnimationFrame);
+    });
+    await file.waitFor({state:"visible"});
+    assert.equal(await turretControl.isVisible(),true);
+    assert.equal(await actionHud.locator("output").textContent(),"0 / 3");
+    await page.evaluate(()=>{
+      game.user={id:"runner"};
+      linkedNet.tokens.set(run.avatarId,hiddenNetAvatar);
+      updateNet();
+    });
     await page.evaluate(()=>{run.session.nodeControls[0].owner="other-run";updateNet();});
     await turretControl.waitFor({state:"detached"});
     assert.equal(await doorControl.count(),1);

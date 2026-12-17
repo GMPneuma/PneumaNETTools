@@ -1546,6 +1546,11 @@ test("the budget distinguishes waiting and spending, and a GM grant expires on t
   assert.match(await label(),/2\/3 remaining/);
   assert.equal(readout().text,"NET Actions 2 / 3");
   assert.equal(f.call(f.solo,"getNetActionReadout",avatar),undefined);
+  const current=f.run;
+  f.net.tokens.delete(current.avatarId);
+  assert.equal(f.call(f.runner,"getRunActionReadout",f.net,current).text,"NET Actions 2 / 3");
+  assert.equal(f.call(f.solo,"getRunActionReadout",f.net,current),undefined);
+  f.net.tokens.set(current.avatarId,avatar);
   foundry.applications={api:{DialogV2:{wait:async()=>"2"}}};
   await assert.rejects(f.call(f.runner,"grantNetActions",f.net),/Only a GM/);
   await f.call(f.gm,"grantNetActions",f.net);

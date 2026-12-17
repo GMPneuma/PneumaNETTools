@@ -1,4 +1,4 @@
-import { identity, showWelcome } from "./welcome.js";
+import { showWelcome } from "./welcome.js";
 import { musicMuted, selectedPlaylist, toggleMusic } from "./network-music.js";
 import { networkFor, networkName } from "./network.js";
 import { accessPointData, linksFor, physicalScene, revealedArchitectures } from "./access.js";
@@ -8,10 +8,11 @@ import { isAP } from "./netarch/model.js";
 import { shortcutActions, view, type InterfaceAction } from "./interface.js";
 import { linkedPage } from "./journal-pages.js";
 import { controlDeviceUuid } from "./net-session.js";
-import { getNetActionReadout, runFor, runActivity, runnersFor } from "./run.js";
+import { getNetActionReadout, getRunActionReadout, runFor, runActivity, runnersFor } from "./run.js";
 
 const shortcutId="pneuma-nettools";
 const controlNodeArtwork=DEFAULT_OBJECTS.find(entry=>entry.id==="controlnode")?.art;
+const fileArtwork=DEFAULT_OBJECTS.find(entry=>entry.id==="file")?.art;
 type Shortcuts = {
   version:number;
   register(id:string,content:HTMLElement,options?:{after:string}):void;
@@ -222,19 +223,22 @@ function registerWelcome() {
 function meatspaceRunner(scene:Scene,selected?:TokenDocument) {
   const user=game.user;
   if (!user) return;
-  const connected=Array.from(game.scenes ?? []).filter(net=>linksFor(net)?.meatspaceSceneUuid===scene.uuid)
+  const connected=Array.from(game.scenes ?? []).filter(net=>linksFor(net))
     .flatMap(net=>runnersFor(net).filter(run=>!run.resident && (user.isGM || run.userId===user.id))
       .map(run=>({scene:net,run})));
-  return (selected && connected.find(({run})=>run.bodyUuid===selected.uuid)) ??
-    connected.find(({run})=>run.userId===user.id);
+  const local=connected.filter(entry=>linksFor(entry.scene)?.meatspaceSceneUuid===scene.uuid);
+  return (selected && local.find(({run})=>run.bodyUuid===selected.uuid)) ??
+    local.find(({run})=>run.userId===user.id) ??
+    connected.find(({run})=>run.userId===user.id) ??
+    (user.isGM ? local.find(({scene,run})=>runFor(scene)?.id===run.id) ?? local[0] : undefined);
 }
 
 function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElement,closeSceneMenu:()=>void) {
   const panel=document.createElement("section");
   panel.id="pnt-net-action-hud";
   panel.setAttribute("aria-label","Netrunner");
-  let heading=identity();
-  panel.append(heading);
+  const heading=panel.appendChild(document.createElement("div"));
+  heading.className="pnt-network-heading";
   let identityKey="";
   const controls=panel.appendChild(document.createElement("div"));
   controls.className="pnt-net-panel-controls";
@@ -251,6 +255,9 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     catch (error) {ui.notifications?.warn(String(error));}
     finally {changingMusic=false;schedule();}
   };
+  const logo=controls.appendChild(document.createElement("span"));
+  logo.className="pnt-net-panel-logo";
+  logo.setAttribute("aria-hidden","true");
   controls.append(switcher);
   const actions=panel.appendChild(document.createElement("div"));
   actions.className="pnt-net-action-line";
@@ -317,8 +324,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     sourceScene=scene;
     const demon=inNet && selected && String(selected.actor?.type)==="demon" ? selected : undefined;
     const run=tracked?.run ?? (scene && !demon ? runFor(scene) : undefined);
-    const avatar=demon ?? (run && scene?.tokens.get(run.avatarId));
-    const readout=avatar && getNetActionReadout(avatar);
+    const readout=demon ? getNetActionReadout(demon) : scene && run ? getRunActionReadout(scene,run) : undefined;
     const playlist=current && selectedPlaylist();
     if (!current || (!readout && !playlist && !toggle.isConnected) || !(expanded ?? !!(readout || playlist))) return detach();
     const muted=musicMuted();
@@ -333,16 +339,17 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     const nextKey=JSON.stringify([network?.logo,name]);
     if (identityKey!==nextKey) {
       identityKey=nextKey;
-      const next=identity(network);
-      if (!network?.logo) {
+      heading.textContent=name;
+      if (network?.logo) {
+        const image=document.createElement("img");
+        image.src=network.logo;
+        image.alt="";
+        logo.replaceChildren(image);
+      } else {
         const emblem=document.createElement("i");
         emblem.className="fa-solid fa-network-wired";
-        emblem.setAttribute("aria-hidden","true");
-        next.prepend(emblem);
+        logo.replaceChildren(emblem);
       }
-      if (!network?.publicName) next.append(name);
-      heading.replaceWith(next);
-      heading=next;
     }
     if (!panel.isConnected) {
       document.body.append(panel);
@@ -364,7 +371,10 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     notice.hidden=!readout.blocked;
     const personal=run && run.userId===game.user?.id ? run : undefined;
     const displayed=run && game.user?.isGM ? run : personal;
-    const files=displayed?.session?.files ?? [];
+    const files=displayed?.session?.files?.map(file=>{
+      const object=scene?.tokens.get(file.id) ?? scene?.tiles.get(file.id);
+      return {...file,artwork:object?.texture?.src || fileArtwork};
+    }) ?? [];
     const discovery=displayed?.session?.discoveryPageUuid;
     const nodes=displayed?.session?.nodeControls?.filter(node=>node.owner===displayed.id).map(node=>{
       const token=scene?.tokens.get(node.id);
@@ -387,11 +397,10 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
         progress.onclick=()=>void runActivity(scene,{id:"virus",target:virus.root},personal.id)
           .catch(error=>ui.notifications?.warn(error.message));
       }
-      const links:{id?:string;title:string;journalPageUuid?:string}[]=[...files];
+      const links:{id?:string;title:string;journalPageUuid?:string;artwork?:string}[]=[...files];
       if (discovery) links.push({title:"Pathfinder discovery",journalPageUuid:discovery});
       for (const file of links) {
-        const token=file.id ? scene.tokens.get(file.id) ?? scene.tiles.get(file.id) : undefined;
-        const src=token?.texture.src;
+        const src=file.artwork;
         const link=details.appendChild(document.createElement("button"));
         link.type="button";
         link.title=file.title;

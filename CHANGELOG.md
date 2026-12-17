@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 - 2026-12-17
+
+- Show the active run's NET Actions, identified Files, Pathfinder link, and controlled nodes in both Meatspace and NetSpace, even when the NET avatar is off-screen.
+- Put the network name on its own line above a centered 40 px logo. Keep the scene switch icon small with a 44 px click target.
+- Increase File and Control Node artwork under NET Actions to 32 px.
+
 ## 0.6.1 - 2026-12-17
 
 - Exclude Access Points from the Control Node token picker and block existing Access Point links from being used during a run. Replace an existing link or choose **None**, then rebuild the NetSpace scene.
