@@ -11,7 +11,7 @@ export interface Command {
   damageAction?:"roll"|"apply";
   bonus?: number;
   rollOptions?:NetRollOptions;
-  activity?: {id:string; target?:string; program?:string; targetProgram?:string};
+  activity?: {id:string; target?:string; program?:string; targetProgram?:string; deviceUuid?:string};
   messageId?:string;
   architectureUuid?: string;
   endRun?: boolean;

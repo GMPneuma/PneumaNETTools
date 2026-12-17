@@ -475,7 +475,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
           .replace("export function accessPointOptions(body, user)", "function actualAccessPointOptions(body, user)")
           + "\nexport const accessPointOptions=b=>b===window.bodyToken||b===window.secondNPC?[{accessPoint:apToken,netScene:linkedNet,blockedSight:!!window.apBlocked,outOfRange:!!window.apOutOfRange}]:[];",
         "/scripts/run.js":"export const demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
-        "/scripts/net-session.js":"export const enteredNetFloors=()=>new Set(), revealedNetFloors=()=>new Set(['room']), avatarRoom=()=>room, tokenRoom=(_scene,_token,position)=>_token.floor??(window.dragFloor&&position?.x>=100?dragFloor:room), adjacentRooms=()=>window.nextFloor?[nextFloor]:[], mapFor=s=>s.layout??(s!==window.meat), tokenObject=token=>token.marker, rootObject=token=>token.root, installedPrograms=()=>window.testPrograms??[], programProfile=(item,defs)=>defs.find(def=>def.id===item.id), activityActionCost=(_id,item)=>item.id==='worm' ? 3 : 1;",
+        "/scripts/net-session.js":"export const enteredNetFloors=()=>new Set(), revealedNetFloors=()=>new Set(['room']), avatarRoom=()=>room, tokenRoom=(_scene,_token,position)=>_token.floor??(window.dragFloor&&position?.x>=100?dragFloor:room), adjacentRooms=()=>window.nextFloor?[nextFloor]:[], mapFor=s=>s.layout??(s!==window.meat), tokenObject=token=>token.marker, rootObject=token=>token.root, installedPrograms=()=>window.testPrograms??[], programProfile=(item,defs)=>defs.find(def=>def.id===item.id), activityActionCost=(_id,item)=>item.id==='worm' ? 3 : 1, controlDeviceUuid=async(_scene,claim)=>claim.deviceUuid;",
         "/scripts/deck-actions.js":"export const smithyOptions=()=>[];",
         "/scripts/net-catalog.js":"export const openNetCatalog=async()=>{};",
         "/scripts/reference-settings.js":"export const netDefinitions=type=>type==='programs'?[{id:'shield',name:'Shield',mechanics:{usesPerRun:1}}]:[{id:'backdoor',name:'Backdoor',mechanics:{actionCost:1}},{id:'virus',name:'Virus',mechanics:{actionCost:1}},{id:'cloak',name:'Cloak',mechanics:{actionCost:1}},{id:'activate-program',mechanics:{actionCost:1}},{id:'deactivate-program',mechanics:{actionCost:1}},{id:'zap',name:'Zap',mechanics:{actionCost:1}}];",
@@ -1013,19 +1013,50 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
         api.register("pneuma-combattools",monitor);
       }
     },sources.has("/crew-shortcuts.js"));
-    const toMeat=page.getByRole("button",{name:"MeatSpace",exact:true});
+    const panelToggle=page.locator(".pnt-net-hud-toggle");
+    const actionHud=page.locator("#pnt-net-action-hud");
+    const toMeat=actionHud.getByRole("button",{name:"MeatSpace",exact:true});
+    const toNet=actionHud.getByRole("button",{name:"NetSpace",exact:true});
+    const waitForCrewDock=()=>page.waitForFunction(()=>{
+      const hud=document.getElementById("pneuma-crewtools-calendar")?.getBoundingClientRect();
+      const panel=document.getElementById("pnt-net-action-hud")?.getBoundingClientRect();
+      if (!hud || !panel) return false;
+      const shared=game.modules.get("pneuma-crewtools").api.hudShortcuts.getPopupPosition?.();
+      const right=document.querySelector("#scene-controls, #controls")?.getBoundingClientRect().right ?? 0;
+      const expected=shared ?? {left:Math.max(hud.left,right+8),top:hud.bottom+8};
+      return Math.abs(panel.left-expected.left)<1 && Math.abs(panel.top-expected.top)<1;
+    });
     assert.equal(await page.locator("#pneuma-biomon-shortcut + .pnt-net-hud-toggle").count(),1);
-    assert.equal(await toMeat.evaluate(el=>getComputedStyle(el).borderTopWidth),"0px");
-    assert.equal(await toMeat.evaluate(el=>getComputedStyle(el).boxShadow),"none");
+    assert.equal(await panelToggle.evaluate(el=>getComputedStyle(el).borderTopWidth),"0px");
+    assert.equal(await panelToggle.evaluate(el=>getComputedStyle(el).boxShadow),"none");
     if (sources.has("/crew-shortcuts.js")) {
       await page.evaluate(()=>hudShortcuts.unregister("pneuma-combattools"));
       assert.equal(await page.locator('[data-shortcut-owner="pneuma-nettools"] > .pnt-net-hud-toggle').count(),1);
       await page.evaluate(()=>hudShortcuts.register("pneuma-combattools",monitorShortcut));
       assert.equal(await page.locator('[data-shortcut-owner="pneuma-combattools"] #pneuma-biomon-shortcut + .pnt-net-hud-toggle').count(),1);
     }
+    await panelToggle.click();
+    await toMeat.waitFor();
+    assert.equal(await panelToggle.getAttribute("aria-expanded"),"true");
+    assert.equal(await panelToggle.locator(".fa-network-wired").count(),1);
+    assert.equal(await toMeat.locator(".fa-person").count(),1);
+    for (const control of [toMeat,actionHud.locator(".pnt-music-toggle")]) {
+      assert.equal(await control.textContent(),"");
+      const style=await control.evaluate(el=>{
+        const {backgroundColor,borderTopWidth,boxShadow}=getComputedStyle(el);
+        return {backgroundColor,borderTopWidth,boxShadow};
+      });
+      assert.deepEqual(style,{backgroundColor:"rgba(0, 0, 0, 0)",borderTopWidth:"0px",boxShadow:"none"});
+    }
+    assert.equal(await page.evaluate(()=>canvas.scene===linkedNet),true,"the HUD icon only opens the panel");
+    await panelToggle.click();
+    await actionHud.waitFor({state:"detached"});
+    assert.equal(await panelToggle.getAttribute("aria-expanded"),"false");
+    await panelToggle.click();
     await toMeat.click();
-    const toNet=page.locator(".pnt-net-hud-toggle[aria-label=NetSpace]");
-    assert.equal(await toNet.count(),0);
+    await toNet.waitFor();
+    assert.equal(await toNet.locator(".fa-network-wired").count(),1);
+    assert.equal(await panelToggle.locator(".fa-network-wired").count(),1);
     await page.evaluate(()=>{
       apToken.flags["pneuma-nettools"].netarch="Item.arch";
       emitHook("updateToken",apToken,{"flags.pneuma-nettools.discovery":{revealed:true}});
@@ -1042,11 +1073,10 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
       document.body.append(monitor);
       emitHook("updateCombat");
     });
-    const actionHud=page.locator("#pnt-net-action-hud");
     await actionHud.waitFor();
+    await page.waitForFunction(()=>document.querySelector("#pnt-net-action-hud output")?.value==="2 / 3");
     assert.equal(await actionHud.locator("output").textContent(),"2 / 3");
-    assert.equal((await actionHud.boundingBox()).y,93);
-    assert.equal((await actionHud.boundingBox()).x,140);
+    await waitForCrewDock();
     await page.evaluate(()=>{
       const network={publicName:"Data Inc",welcome:"  <test>\n   |  |"};
       window.fromUuidSync=uuid=>uuid==="Item.arch" ? {img:"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",flags:{"pneuma-nettools":{architecture:{network}}}} : null;
@@ -1066,8 +1096,19 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.equal(await welcome.locator("pre").textContent(),"  <test>\n   |  |");
     assert.equal(await welcome.locator("pre").evaluate(el=>getComputedStyle(el).whiteSpace),"pre");
     const heading=actionHud.locator(".pnt-network-heading");
-    await heading.waitFor({timeout:3000});
+    await heading.filter({hasText:"Data Inc"}).waitFor({timeout:3000});
     assert.equal(await heading.textContent(),"Data Inc");
+    const actionLine=actionHud.locator(".pnt-net-action-line");
+    assert.deepEqual(await actionHud.locator(":scope > div").evaluateAll(rows=>rows.map(row=>row.className)),
+      ["pnt-network-heading","pnt-net-panel-controls","pnt-net-action-line","pnt-run-details"]);
+    assert.equal(await actionLine.evaluate(row=>getComputedStyle(row).borderTopWidth), "1px");
+    assert.equal(await actionLine.evaluate(row=>getComputedStyle(row).borderBottomWidth), "1px");
+    const actionIconSize=await actionLine.locator("i").evaluate(icon=>getComputedStyle(icon).fontSize);
+    for (const control of [toMeat,actionHud.locator(".pnt-music-toggle")])
+      assert.equal(await control.locator("i").evaluate(icon=>getComputedStyle(icon).fontSize),actionIconSize);
+    const switchIconBounds=await toMeat.locator("i").boundingBox();
+    const actionsBounds=await actionLine.boundingBox();
+    assert.ok(Math.abs(switchIconBounds.x+switchIconBounds.width-actionsBounds.x-actionsBounds.width)<1);
     assert.equal(await welcome.locator("img").getAttribute("src"),await heading.locator("img").getAttribute("src"));
     assert.equal(await heading.locator("img").getAttribute("src"),"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>");
     assert.ok((await heading.boundingBox()).y<(await actionHud.locator("output").boundingBox()).y);
@@ -1141,6 +1182,52 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await file.waitFor({state:"detached",timeout:2000});
     await page.evaluate(()=>{game.user={id:"runner"};emitHook("updateCombat");});
     await file.waitFor({state:"visible",timeout:2000});
+    await page.evaluate(()=>{
+      const turret=attach(meat,{id:"turret",uuid:"Scene.body.Token.turret"},
+        {center:{x:300,y:180},control:()=>{window.selectedTurret=true;}});
+      meat.tokens.push(turret);
+      canvas.animatePan=async position=>{window.pan={scene:canvas.scene.id,...position};};
+      linkedNet.tokens.set("turret-node",{texture:{src:"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' id='turret-art'/>"}});
+      linkedNet.tiles=new Map([["unlinked",{texture:{src:"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' id='door-art'/>"}}]]);
+      run.session.nodeControls=[
+        {id:"turret-node",name:"Turret controls",owner:run.id,deviceUuid:turret.uuid},
+        {id:"other-node",name:"Elevator controls",owner:"other-run",deviceUuid:"Scene.body.Token.elevator"},
+        {id:"unlinked",name:"Door controls",owner:run.id,deviceUuid:""}
+      ];
+      updateNet();
+    });
+    const turretControl=actionHud.getByRole("button",{name:"Turret controls"});
+    const doorControl=actionHud.getByRole("button",{name:"Door controls"});
+    await turretControl.waitFor();
+    const turretArtwork=turretControl.locator("img");
+    assert.match(await turretArtwork.getAttribute("src"),/turret-art/);
+    assert.match(await doorControl.locator("img").getAttribute("src"),/door-art/);
+    assert.equal((await turretArtwork.boundingBox()).width,(await file.locator("img").boundingBox()).width);
+    assert.equal(await actionHud.getByRole("button",{name:"Elevator controls"}).count(),0);
+    assert.equal(await doorControl.isDisabled(),true);
+    await turretControl.click();
+    await page.waitForFunction(()=>window.pan?.scene==="body");
+    assert.deepEqual(await page.evaluate(()=>window.pan),{scene:"body",x:300,y:180,scale:1,duration:250});
+    assert.equal(await page.evaluate(()=>window.selectedTurret),true);
+    await page.evaluate(()=>updateNet());
+    await file.waitFor({state:"visible"});
+    assert.match(await turretArtwork.getAttribute("src"),/turret-art/);
+    assert.equal(await actionHud.locator("output").textContent(),"0 / 3");
+    await page.evaluate(()=>{run.session.nodeControls[0].owner="other-run";updateNet();});
+    await turretControl.waitFor({state:"detached"});
+    assert.equal(await doorControl.count(),1);
+    assert.equal(await file.count(),1);
+    await page.evaluate(()=>{game.user={id:"spectator"};updateNet();});
+    await file.waitFor({state:"hidden"});
+    assert.equal(await actionHud.locator("output").isVisible(),false);
+    await page.evaluate(async()=>{
+      game.user={id:"runner"};
+      await linkedNet.view();
+      emitHook("canvasReady");
+      updateNet();
+    });
+    await doorControl.waitFor();
+    assert.equal(await turretControl.count(),0);
     await page.evaluate(()=>{run.session={};delete run.virus;emitHook("updateCombat");});
     await file.waitFor({state:"detached"});
     assert.equal(await discovery.count(),0);
@@ -1149,7 +1236,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
       actionReadout={value:"1 / 3",description:"Resolve the pending check",blocked:true};
       emitHook("updateCombat");
     });
-    await page.waitForFunction(()=>document.getElementById("pnt-net-action-hud")?.style.top==="113px");
+    await page.waitForFunction(()=>document.querySelector("#pnt-net-action-hud output")?.value==="1 / 3");
     assert.equal(await actionHud.locator("output").textContent(),"1 / 3");
     assert.equal(await actionHud.getByText("Resolve pending check").isVisible(),true);
     await page.evaluate(()=>{
@@ -1158,7 +1245,21 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
       extras.style.cssText="position:fixed;left:140px;top:105px;width:250px;height:32px";
       document.body.append(extras);
     });
-    await page.waitForFunction(()=>document.getElementById("pnt-net-action-hud").getBoundingClientRect().top===145);
+    await waitForCrewDock();
+    await page.evaluate(()=>{
+      window.netDockOpens=0;
+      document.addEventListener("pneumaCrewNetrunnerOpened",()=>window.netDockOpens++);
+    });
+    for (const event of ["pneumaCrewMapOpened","pneumaCrewBiomonitorOpened","pneumaCrewWeatherOpened"]) {
+      await page.evaluate(name=>document.dispatchEvent(new Event(name)),event);
+      await actionHud.waitFor({state:"detached"});
+      assert.equal(await panelToggle.getAttribute("aria-expanded"),"false");
+      await page.evaluate(()=>emitHook("updateCombat"));
+      assert.equal(await actionHud.count(),0);
+      await panelToggle.click();
+      await waitForCrewDock();
+    }
+    assert.equal(await page.evaluate(()=>window.netDockOpens),3);
     await page.evaluate(()=>{
       document.getElementById("pneuma-eye-attachments").remove();
       document.getElementById("pneuma-eye-hud").hidden=true;
@@ -1169,11 +1270,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
       await page.evaluate(scale=>{
         document.getElementById("pneuma-crewtools-calendar").style.transform="scale("+scale+")";
       },scale);
-      await page.waitForFunction(()=>{
-        const hud=document.getElementById("pneuma-crewtools-calendar").getBoundingClientRect();
-        const panel=document.getElementById("pnt-net-action-hud").getBoundingClientRect();
-        return panel.top===hud.bottom+8 && panel.left===hud.left;
-      });
+      await waitForCrewDock();
     }
     await page.evaluate(()=>{
       document.getElementById("pneuma-crewtools-calendar").style.cssText=
@@ -1184,11 +1281,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     });
     for (const zoom of [1,0.9,1.25]) {
       await page.evaluate(zoom=>{document.body.style.zoom=String(zoom);},zoom);
-      await page.waitForFunction(()=>{
-        const hud=document.getElementById("pneuma-crewtools-calendar").getBoundingClientRect();
-        const panel=document.getElementById("pnt-net-action-hud").getBoundingClientRect();
-        return Math.abs(panel.top-Math.max(127,hud.bottom+8))<1 && Math.abs(panel.left-186)<1;
-      },null,{timeout:3000});
+      await waitForCrewDock();
     }
     await page.evaluate(()=>{
       document.body.style.removeProperty("zoom");
@@ -1197,9 +1290,12 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
       window.actionReadout=undefined;
       emitHook("updateCombat");
     });
+    await actionHud.locator("output").waitFor({state:"hidden"});
+    await panelToggle.click();
     await actionHud.waitFor({state:"detached"});
     await page.evaluate(()=>{game.user.id="spectator";emitHook("updateScene");});
-    assert.equal(await toMeat.count(),1);
+    await panelToggle.click();
+    await toMeat.waitFor();
     await toMeat.click();
     await page.evaluate(()=>{run.watchers=["spectator"];});
     await toNet.click();

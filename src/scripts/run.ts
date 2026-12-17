@@ -7,13 +7,13 @@ import {cardDamage, markDamageApplying, rollCardDamage} from "./net-damage.js";
 import {confirmAction} from "./confirmation.js";
 import {atRoot,progressVirus,registerVirusTurns,requestVirus,roundKey} from "./virus.js";
 import {outsideAccessRange,revealedArchitectures} from "./access.js";
-import { demonRun, demonId, dormantPath, dormantShared, memberOf, ownerActorIds, isResidentToken, residentTokens, partyFor, runnersFor, sessionUpdate, type NetRun } from "./run-party.js";
+import { demonRun, demonId, dormantPath, dormantShared, memberOf, nodeTurn, ownerActorIds, isResidentToken, residentTokens, partyFor, runnersFor, sessionUpdate, type NetRun } from "./run-party.js";
 import { applyMeatspaceBlindness, clearMeatspaceBlindness, hasVirtuality } from "./meatspace-blindness.js";
 import { adjustedActions, netRestricted } from "./net-effects.js";
 import { finishExchange } from "./net-exchange.js";
 import { activeProgram, changeProgram, installedPrograms, promptInterfaceRoll, rollInterfaceAbility } from "./native-net.js";
-import { revealPathfinder } from "./net-session.js";
-import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
+import { controlDeviceUuidSync, revealPathfinder } from "./net-session.js";
+import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, linkedDeviceNodes, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
 import { netRollOptions, withNetLuck, rollNetInitiative } from "./net-roll.js";
 import { isStealthed, netBonus, postStealthCheck, stealthEntry } from "./net-stealth.js";
 import { directIce, nextExitHit, applyExitDamage, beginRegularNetInitiative, cancelIceStealth, enterIceFloor, iceFloorMovementPending, pendingIce, pursuingIce, recheckIceFloor, releaseIce, resolveIceCheck, resumeIceInitiative, unsafeIceExit } from "./black-ice.js";
@@ -988,6 +988,32 @@ async function processCommand(command: Command, user: User) {
   if (command.action === "act") {
     if (run.session?.exchange) throw Error("Resolve the pending NET attack before taking another action.");
     if (!command.activity || typeof command.activity.id !== "string") throw Error("Choose a NET action.");
+    if (command.activity.id==="device-attack") {
+      const {target,deviceUuid}=command.activity;
+      const device=physicalScene(scene)?.tokens.find(token=>token.uuid===deviceUuid);
+      const state=run.session;
+      const claim=state?.nodeControls.find(node=>node.id===target && node.owner===run.id);
+      if (!device?.actor?.testUserPermission(user,"OWNER") || !state || !claim ||
+          !(await linkedDeviceNodes(scene,[claim],device.uuid)).length)
+        throw Error("This runner no longer controls the selected device.");
+      verifyTurn(scene,run,command);
+      const lastTurn=nodeTurn(command.turnKey);
+      if (claim.lastTurn===lastTurn) throw Error("This Control Node already activated this turn.");
+      const nodeControls=state.nodeControls.map(node=>node.id===claim.id ? {...node,lastTurn} : node);
+      const activate=()=>spend(combat,row,body.actor,async()=>{
+        verifyTurn(scene,run,command);
+        await scene.update(sessionUpdate(scene,run,{...state,nodeControls}));
+        const saved=runFor(scene,run.id)?.session?.nodeControls.find(node=>node.id===claim.id && node.owner===run.id);
+        if (saved?.lastTurn!==lastTurn) throw Error("The Control Node activation could not be saved.");
+      });
+      if (!foundry.utils.getProperty(device,"flags.pneuma-scenetools.hazardBody")) return activate();
+      const combatTools=game.modules?.get("pneuma-combattools") as {active?:boolean;api?:{
+        reserveControlledHazardAttack?(token:TokenDocument,apply:()=>Promise<void>):Promise<void>;
+      }}|undefined;
+      if (!combatTools?.active || !combatTools.api?.reserveControlledHazardAttack)
+        throw Error("Update Combat Tools to fire a NET-controlled hazard.");
+      return combatTools.api.reserveControlledHazardAttack(device,activate);
+    }
     await expireEntry(scene,run);
     if(command.activity.id==="direct-ice"){
       const item=installedPrograms(body.actor).find(p=>p.id===command.activity?.program);
@@ -1092,6 +1118,51 @@ export async function respondToNetAttack(scene:Scene,runId:string,messageId:stri
 
 function canActForRunner(run:NetRun,user:User|null|undefined,explicitRun:boolean) {
   return user?.id===run.userId || (user?.isGM && explicitRun);
+}
+
+function* deviceClaims(token:TokenDocument) {
+  if (!token.parent) return;
+  for (const scene of game.scenes ?? []) {
+    if (linksFor(scene)?.meatspaceSceneUuid!==token.parent.uuid) continue;
+    const runs=runnersFor(scene);
+    const claims=(runs[0]?.session?.nodeControls ?? []).filter(node=>runs.some(run=>run.id===node.owner));
+    if (claims.length) yield {scene,runs,claims};
+  }
+}
+
+export function hasDeviceControl(token:TokenDocument):boolean {
+  for (const {scene,claims} of deviceClaims(token)) {
+    if (claims.some(claim=>controlDeviceUuidSync(scene,claim)===token.uuid)) return true;
+  }
+  return false;
+}
+
+export async function getDeviceAttack(token:TokenDocument) {
+  const user=game.user;
+  if (!user || !token.parent) return;
+  const candidates:{scene:Scene;run:NetRun;nodeId:string;unused:boolean}[]=[];
+  for (const {scene,runs,claims} of deviceClaims(token)) {
+    for (const claim of await linkedDeviceNodes(scene,claims,token.uuid)) {
+      const run=runs.find(member=>member.id===claim.owner)!;
+      const combat=activeCombat(scene,run.combatId);
+      candidates.push({scene,run,nodeId:claim.id,unused:claim.lastTurn!==nodeTurn(turnKey(combat))});
+    }
+  }
+  if (!candidates.length) return;
+  const own=candidates.filter(({run})=>run.userId===user.id);
+  const available=own.length ? own : user.isGM ? candidates : [];
+  const chosen=available.find(entry=>entry.unused) ?? available[0];
+  if (!chosen) throw Error("Another runner controls this device.");
+  if (available.some(({run})=>run.id!==chosen.run.id)) throw Error("More than one runner controls this device. Resolve the Control Node claims first.");
+  const {scene,run,nodeId}=chosen;
+  const actor=bodyFor(scene,run.bodyUuid)?.actor;
+  if (!actor?.testUserPermission(user,"OWNER")) throw Error("The controlling runner is unavailable.");
+  const combat=activeCombat(scene,run.combatId);
+  const turn=turnKey(combat);
+  return {actor,combat,operatorTokenUuid:run.bodyUuid,async commit(){
+    await sendCommand({sceneId:scene.id!,action:"act",activity:{id:"device-attack",target:nodeId,deviceUuid:token.uuid},
+      runId:run.id,turnKey:turn,bodyUuid:null,accessPointUuid:null,total:null});
+  }};
 }
 
 export async function runActivity(scene:Scene,activity:NonNullable<Command["activity"]>,runId?:string) {

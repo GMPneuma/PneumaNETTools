@@ -20,7 +20,9 @@ import { registerObjectCatalog } from "./architecture-catalog.js";
 import { registerArchitectureSheet } from "./architecture-entry.js";
 import { registerInterface } from "./interface.js";
 import { registerNetSheetActions } from "./obstacle.js";
-import { runnersFor, getCombatContext, getAvatarCombatant, getNetActionReadout, linksFor, migratePublicViews, registerNetMovementRestriction, registerRun, netDamageAction, respondToNetAttack, runActivity, runCommand, visibleToPlayers } from "./run.js";
+import { runnersFor, getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, getNetActionReadout, linksFor, migratePublicViews, registerNetMovementRestriction, registerRun, netDamageAction, respondToNetAttack, runActivity, runCommand, visibleToPlayers } from "./run.js";
+import {withReplacedDeviceLinks} from "./device-links.js";
+import {onGMQueue} from "./run-channel.js";
 import {spectatorSight} from "./run-party.js";
 import { MODULE_ID } from "./run-channel.js";
 import { registerBlackICE } from "./black-ice.js";
@@ -28,7 +30,7 @@ import { ensureBundledNetActors } from "./bundled-net-actors.js";
 
 Hooks.once("init", () => {
   const module = game.modules?.get(MODULE_ID);
-  if (module) Object.assign(module, {api: {deckHardened,netArchScanner:netArchScannerApi(), getCombatContext, getAvatarCombatant, getNetActionReadout, claimsTokenHud}});
+  if (module) Object.assign(module, {api: {deckHardened,netArchScanner:netArchScannerApi(), getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, withReplacedDeviceLinks, withDeviceControlTransaction:(apply:()=>Promise<void>)=>onGMQueue(apply), getNetActionReadout, claimsTokenHud}});
   registerNetArchScanner();
   registerEntryCards();
   registerGear();

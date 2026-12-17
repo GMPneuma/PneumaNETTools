@@ -108,11 +108,11 @@ test("custom ICE saves multiple typed effects and keeps all ten stats selectable
 test("the bundled Actors appear under NETTools and supply the default named ICE links", async t => {
   const folder = new URL("../dist/assets/net-actors/", import.meta.url);
   const templates = JSON.parse(await readFile(new URL("actors.json", folder), "utf8"));
-  const counts = {BlackICE:12, Blanks:16, Demon:3, NetObjects:4, Programs:15};
+  const counts = {BlackICE:12, Blanks:16, Cameras:3, Demon:3, NetObjects:4, Programs:15};
   for (const [name, count] of Object.entries(counts)) {
     assert.equal(templates.filter(template => template.folder === name).length, count);
   }
-  assert.equal(templates.length, 50);
+  assert.equal(templates.length, 53);
   const artworkOnly=templates.filter(({actor})=>["blackIce","demon"].includes(actor.type));
   assert.equal(artworkOnly.length,47);
   for (const {id,actor} of artworkOnly) {
@@ -123,7 +123,7 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   }
   const prefix = "modules/pneuma-nettools/assets/net-actors/";
   const paths = new Set(templates.flatMap(({actor}) => [actor.img, actor.prototypeToken.texture.src]));
-  assert.equal(paths.size, 84);
+  assert.equal(paths.size, 85);
   for (const path of paths) {
     assert.ok(path.startsWith(prefix));
     await access(new URL(path.slice(prefix.length), folder));
@@ -150,19 +150,31 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   assert.equal(batches, 0);
   game.user.isActiveGM = true;
   await Promise.all([ensureBundledNetActors(), ensureBundledNetActors()]);
-  assert.equal(batches, 5);
-  assert.equal(game.actors.length, 50);
+  assert.equal(batches, 6);
+  assert.equal(game.actors.length, 53);
   const root = game.folders.find(folder => folder.name === "NETTools");
   for (const [name, count] of Object.entries(counts)) {
     const folder = game.folders.find(folder => folder.name === name && folder.folder === root);
     assert.equal(game.actors.filter(actor => actor.folder === folder.id).length, count);
   }
+  const cameras = game.actors.filter(actor => actor.flags["pneuma-nettools"].bundledActor.startsWith("camera-"));
+  assert.deepEqual(cameras.map(actor => actor.prototypeToken.sight.angle), [45, 90, 135]);
+  for (const camera of cameras) {
+    assert.equal(camera.type, "mook");
+    assert.equal(camera.prototypeToken.sight.enabled, true);
+    assert.equal(camera.prototypeToken.sight.range, 20);
+    assert.equal(camera.prototypeToken.actorLink, false);
+    assert.equal(camera.prototypeToken.lockRotation, false);
+    assert.equal(camera.prototypeToken.flags?.["pneuma-nettools"]?.accessPoint, undefined);
+  }
+  cameras[0].prototypeToken.sight.range = 30;
   const asp = game.actors.find(actor => actor.flags["pneuma-nettools"].bundledActor === "ice-asp");
   asp.img = "worlds/custom-asp.webp";
   asp.system={stats:{atk:99}};
   await ensureBundledNetActors();
   assert.equal(asp.system.stats.atk,99);
-  assert.equal(batches, 5);
+  assert.equal(cameras[0].prototypeToken.sight.range, 30);
+  assert.equal(batches, 6);
   const entries = objectCatalog();
   assert.equal(entries.filter(entry => entry.id.startsWith("ice-") && entry.actorUuid).length, 12);
   const entry = entries.find(entry => entry.id === "ice-asp");

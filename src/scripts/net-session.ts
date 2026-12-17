@@ -2,7 +2,7 @@ import { networkName } from "./network.js";
 import {brainMultiplier,gear} from "./deck-gear.js";
 import {offerDamage, type PendingDamage} from "./net-damage.js";
 import { nodeTurn, runnersFor, runnerBody, sessionUpdate } from "./run-party.js";
-import {controlGrant,saveControls,type NodeControl} from "./control-ownership.js";
+import {preparePlayerControl,saveControls,type NodeControl} from "./control-ownership.js";
 import { activeDefender, activeProgram, brainDamageReduction, runnerHpPath, changeProgram, installedPrograms, nativeNetRoll, nativeProgramClass, nativeRezDamage } from "./native-net.js";
 import { finishExchange, netActionContent, openExchange, type NetExchange } from "./net-exchange.js";
 import { passwordInfo } from "./obstacle.js";
@@ -375,6 +375,40 @@ function objectTarget(id:string,marker:FloorObject,draft:Awaited<ReturnType<type
     id,demon:entry?.group==="Demon" || kind==="demon",dv:/^\d+$/.test(object.dv) ? Number(object.dv) : undefined,tokenUuid:String(object.properties.tokenUuid ?? ""),stats};
 }
 
+function legacyControlDeviceUuid(scene:Scene,id:string,draft:Awaited<ReturnType<typeof objectsFor>>) {
+  const token=scene.tokens.get(id), tile=scene.tiles.get(id);
+  const marker=token ? tokenObject(token) : tile ? tileObject(tile) : undefined;
+  if (!marker) return;
+  const rooms=mapFor(scene)?.rooms;
+  const floorId=token ? objectTokenFloor(scene,token) : tile ? tileFloor(scene,tile) : undefined;
+  const room=rooms?.find(room=>room.id===floorId) ?? rooms?.find(room=>room.id===marker.floorId);
+  if (!room) return;
+  const target=objectTarget(id,marker,draft,room);
+  return target.kind==="node" ? target.tokenUuid : undefined;
+}
+
+export async function controlDeviceUuid(scene:Scene,claim:NodeControl) {
+  return claim.deviceUuid ?? legacyControlDeviceUuid(scene,claim.id,await objectsFor(scene));
+}
+
+export function controlDeviceUuidSync(scene:Scene,claim:NodeControl) {
+  if (claim.deviceUuid!==undefined) return claim.deviceUuid;
+  const source=linksFor(scene)?.architectureUuid;
+  const built=builtLayout(scene,source);
+  if (built) return legacyControlDeviceUuid(scene,claim.id,built);
+  const item=source && typeof fromUuidSync==="function" ? fromUuidSync(source) : undefined;
+  if (item && item instanceof Item && String(item.type)==="netarch") return legacyControlDeviceUuid(scene,claim.id,readArchitecture(item));
+}
+
+export async function linkedDeviceNodes(scene:Scene,claims:readonly NodeControl[],deviceUuid:string) {
+  const linked=claims.filter(claim=>claim.deviceUuid===deviceUuid);
+  const legacy=claims.filter(claim=>claim.deviceUuid===undefined);
+  if (!legacy.length) return linked;
+  if (!mapFor(scene)?.rooms.length) return linked;
+  const draft=await objectsFor(scene);
+  return linked.concat(legacy.filter(({id})=>legacyControlDeviceUuid(scene,id,draft)===deviceUuid));
+}
+
 export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:Activity,turn:string, verify:()=>void, resolution?:{exchange:NetExchange;user:User;damage?:PendingDamage},rollInput?:NetRollOptions) {
   const state=foundry.utils.deepClone(run.session ?? freshState());
   if (!mapFor(scene)) throw Error("Rebuild the NetSpace scene before using these actions.");
@@ -451,7 +485,13 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
   const control=activity.id==="control" && target.kind==="node";
   const node=control ? state.nodeControls.find(row=>row.id===target.id) : undefined;
   const isDevice=node?.owner===run.id;
-  const device=isDevice && physicalScene(scene)?.tokens.find(token=>token.uuid===target.tokenUuid);
+  const linkedDevice=control ? physicalScene(scene)?.tokens.find(token=>token.uuid===target.tokenUuid) : undefined;
+  const sceneTools=linkedDevice && game.modules?.get("pneuma-scenetools") as {active?:boolean;api?:{
+    hazardCounter?:{hasControl?(token:TokenDocument):boolean};
+  }}|undefined;
+  if (linkedDevice && sceneTools?.active && sceneTools.api?.hazardCounter?.hasControl?.(linkedDevice))
+    throw Error("A character is already operating this hazard from MeatSpace.");
+  const device=isDevice && linkedDevice;
   if (isDevice && !device) throw Error("This Control Node has no available linked token.");
   if (isDevice && node.lastTurn===nodeTurn(turn)) throw Error("This Control Node already activated this turn.");
 
@@ -607,6 +647,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       if (key) sharedRolls.set(key,dice);
       return dice;
     };
+    const afterCommit:Array<()=>Promise<string>>=[];
     if (hit) {
       if (activity.id==="activate-program" && program && definition.programClass!=="Attacker") {
         programChange=true;
@@ -631,14 +672,24 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
           messages.push("Identified "+title+".");
         }
         else if (outcome.operation==="claimNode" && control && target.id && !isDevice && check!==undefined) {
-          const grant=await controlGrant(scene,run,target.tokenUuid,state.nodeControls);
-          const claim={id:target.id,owner:run.id,total:check,...(grant ? {grant} : {})};
+          const {grant,reveal}=await preparePlayerControl(scene,run,target.tokenUuid,state.nodeControls);
+          const claim={id:target.id,name:target.name,owner:run.id,total:check,deviceUuid:target.tokenUuid ?? "",...(grant ? {grant} : {})};
           if (node) {
             delete node.grant;
             Object.assign(node,claim);
           }
           else state.nodeControls.push(claim);
           messages.push("Took control of "+target.name+".");
+          if (reveal) afterCommit.push(async()=>{
+            const saved=runnersFor(scene).find(member=>member.id===run.id)?.session?.nodeControls.find(entry=>entry.id===claim.id);
+            if (saved?.owner!==run.id || saved.deviceUuid!==reveal.uuid || !reveal.hidden) return "";
+            const options={pneumaSceneToolsHazardVisibility:true,animate:false,pan:false};
+            try {
+              await reveal.update({hidden:false},options);
+              if (!reveal.hidden) return reveal.name+" revealed in MeatSpace.";
+            } catch (error) {console.error(error);}
+            return "Control succeeded, but the GM needs to reveal the linked Hazard Actor.";
+          });
         }
         else if (outcome.operation==="recordCloak" && check!==undefined) state.cloak=check;
         else if (outcome.operation==="revealMap" && outcome.target===target.kind && check!==undefined && origin) {
@@ -709,7 +760,6 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     const planned=effectActor && effects.length ? planNetEffects(effectActor,definition.name,effects,combat) : undefined;
     if (planned?.details.length) secondaryEffects.push("Applied to "+target.name+": "+planned.details.join(". ")+".");
     let ejectRun:string|undefined;
-    const afterCommit:Array<()=>Promise<string>>=[];
     for (const {outcome,value,time} of effects) {
       if (effectActor && outcome.operation==="destroyProgram" && outcome.condition==="randomOrdinaryProgram") {
         afterCommit.push(async()=>{
@@ -772,7 +822,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       if (target.program && programDamage) await target.program.update({"system.rez.value":previousRez,"system.isRezzed":true} as Record<string,unknown>);
       throw error;
     }
-    // Commit the exchange before deleting items so a failed scene write cannot cause a second deletion on retry.
+    // Commit the exchange before revealing devices or applying irreversible effects.
     for (const apply of afterCommit) {
       try { secondaryEffects.push(await apply()); }
       catch (error) {

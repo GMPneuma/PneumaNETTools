@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 - 2026-12-16
+
+- Added standalone Security Camera actors with 45°, 90°, and 135° vision angles under **Actors > NETTools > Cameras**. They can be linked to Control Nodes.
+- Made the Netrunner panel available in NetSpace and Meatspace. Moved the music and scene-switch controls into the panel, and made the Crew Tools HUD button toggle the panel in the shared dock.
+- Added controlled nodes below NET Actions with their object artwork. Clicking a node locates its linked token, including on another scene. The entry clears when another runner takes control.
+- With the companion Combat Tools update, linked device attacks use the runner’s attack stats and the device’s weapon and line of sight. Firing spends a NET Action and counts as the node’s activation.
+- With the companion Scene Tools update, taking NET control reveals the linked Hazard Actor. Hazard token replacements preserve Control Node links, and physical Electronics/Security Tech control and NET control share the same device.
+
 ## 0.5.6 - 2026-12-16
 
 - Let the connected player or GM safely jack out from **Interface** on the runner’s Meatspace token.

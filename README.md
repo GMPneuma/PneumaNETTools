@@ -34,6 +34,10 @@ Use **Token Controls > NET Tools - Access Points** to manage discoveries, labels
 
 The active GM's first startup transfers existing Scene Tools markers, discoveries, templates, colors and Scanner settings. Scene Tools hazards can use NETTools markers when both modules are enabled.
 
+## Security cameras
+
+Drag a Security Camera from **Actors > NETTools > Cameras** onto the Meatspace scene. The templates have 45°, 90°, and 135° vision angles and a default Vision Range of 20 scene units. Rotate the token to aim the cone. To give a runner control of the camera, select the placed camera in the Control Node's **Link to Token** field.
+
 ## Edit a NET Architecture
 
 Open a native NET Architecture item and click **Edit NET Architecture**. A GM can also choose **Edit** on a linked NetArch card.
@@ -129,6 +133,8 @@ Outside combat, world time supplies three-second rounds. Progress pauses away fr
 ## Programs and NET Actions
 
 **Control** claims a node for a runner or Demon by beating its DV. **Take Control** must beat the holder's last successful Control roll. **Activate Device** costs a separate NET Action and requires a token linked on the physical scene. Each node can activate once per turn, or once per three seconds of world time outside combat. The GM resolves the device's physical action. Jacking out releases the runner's nodes.
+
+With the companion Combat Tools build, select a claimed device in Meatspace and attack from the Combat Tools HUD. The confirmed attack is the node's activation and spends one NET Action. It uses the runner's attack skill and the device's weapon, ammunition, position, and line of sight. Choose one attack per activation.
 
 **Poison Flatline** destroys a random installed non-Black ICE program, including inactive programs. **Hellbolt** uses the same insulation check and mild fire status as Hellhound. **Armor** uses its damage reduction from the Programs tab, defaulting to 4.
 

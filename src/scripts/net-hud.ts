@@ -2,12 +2,15 @@ import { identity, showWelcome } from "./welcome.js";
 import { musicMuted, selectedPlaylist, toggleMusic } from "./network-music.js";
 import { networkFor, networkName } from "./network.js";
 import { accessPointData, linksFor, physicalScene, revealedArchitectures } from "./access.js";
+import { DEFAULT_OBJECTS } from "./architecture-catalog.js";
 import { changesSeatFields } from "./netarch/changed-fields.js";
 import { shortcutActions, view, type InterfaceAction } from "./interface.js";
 import { linkedPage } from "./journal-pages.js";
+import { controlDeviceUuid } from "./net-session.js";
 import { getNetActionReadout, runFor, runActivity, runnersFor } from "./run.js";
 
 const shortcutId="pneuma-nettools";
+const controlNodeArtwork=DEFAULT_OBJECTS.find(entry=>entry.id==="controlnode")?.art;
 type Shortcuts = {
   version:number;
   register(id:string,content:HTMLElement,options?:{after:string}):void;
@@ -22,14 +25,17 @@ function shortcutAPI() {
   return crew?.active && crew.api?.hudShortcuts?.version===1 ? crew.api.hudShortcuts : undefined;
 }
 
-function destinations() {
+function destinations(preferConnected=true) {
   const current=canvas?.scene ?? game.scenes?.viewed;
   if (!current || !game.user?.id) return [];
   const physical=physicalScene(current);
   if (physical) return [physical];
+  const connected=meatspaceRunner(current);
+  if (preferConnected && connected) return [connected.scene];
   const discovered=revealedArchitectures(current);
-  if (!discovered.size) return [];
+  if (!discovered.size && !connected) return [];
   return Array.from(game.scenes ?? []).filter(scene=>{
+    if (scene===connected?.scene) return true;
     const link=linksFor(scene);
     return link?.meatspaceSceneUuid===current.uuid && discovered.has(link.architectureUuid);
   }).sort((a,b)=>a.name.localeCompare(b.name));
@@ -37,12 +43,23 @@ function destinations() {
 
 export function registerNetHud() {
   registerWelcome();
-  registerNetActionHud();
   const button=document.createElement("button");
   button.type="button";
   button.className="pnt-net-hud-toggle";
+  button.title="NetSpace";
+  button.setAttribute("aria-label","NetSpace");
+  button.setAttribute("aria-controls","pnt-net-action-hud");
+  button.setAttribute("aria-expanded","false");
   const icon=button.appendChild(document.createElement("i"));
+  icon.className="fa-solid fa-network-wired";
   icon.setAttribute("aria-hidden","true");
+  const switcher=document.createElement("button");
+  switcher.type="button";
+  switcher.className="pnt-space-switcher";
+  switcher.setAttribute("aria-controls","pnt-scene-switch");
+  switcher.setAttribute("aria-expanded","false");
+  const switchIcon=switcher.appendChild(document.createElement("i"));
+  switchIcon.setAttribute("aria-hidden","true");
   const menu=document.createElement("div");
   menu.id="pnt-scene-switch";
   const list=document.createElement("div");
@@ -55,7 +72,7 @@ export function registerNetHud() {
   function close() {
     window.clearTimeout(closeTimer);
     menu.remove();
-    button.setAttribute("aria-expanded","false");
+    switcher.setAttribute("aria-expanded","false");
   }
   function refresh() {
     close();
@@ -68,26 +85,27 @@ export function registerNetHud() {
       api?.register(shortcutId,button,{after:"pneuma-combattools"});
       unsubscribe=api?.subscribe?.(refresh);
     }
-    if (!targets.length) {button.remove();return;}
-    if (!button.isConnected) document.body.append(button);
-    const back=!!linksFor(canvas?.scene ?? game.scenes!.viewed!);
-    const caption=back ? "MeatSpace" : "NetSpace";
-    button.title=caption;
-    button.setAttribute("aria-label",caption);
-    icon.className="fa-solid "+(back ? "fa-person" : "fa-network-wired");
-    button.disabled=switching;
+    if (!targets.length) button.remove();
+    else if (!button.isConnected) document.body.append(button);
+    const current=canvas?.scene ?? game.scenes?.viewed;
+    const back=!!current && !!linksFor(current);
+    switcher.title=back ? "MeatSpace" : "NetSpace";
+    switcher.setAttribute("aria-label",switcher.title);
+    switchIcon.className="fa-solid "+(back ? "fa-person" : "fa-network-wired");
+    switcher.disabled=switching || !targets.length;
+    schedulePanel();
   }
   async function execute(action:InterfaceAction) {
     if (switching || action.reason) return;
     switching=true;
     close();
-    button.disabled=true;
+    switcher.disabled=true;
     try { await action.action(); }
     catch (error) {ui.notifications?.error(error instanceof Error ? error.message : String(error));}
     finally {switching=false;refresh();}
   }
   function position() {
-    const anchor=button.getBoundingClientRect();
+    const anchor=switcher.getBoundingClientRect();
     const zoom=menu.currentCSSZoom || 1;
     const bounds=menu.getBoundingClientRect();
     menu.style.left=Math.max(4,Math.min(anchor.left,innerWidth-bounds.width-4))/zoom+"px";
@@ -120,9 +138,9 @@ export function registerNetHud() {
     }
     position();
   }
-  function open(hover:boolean) {
+  function open(hover=false) {
     const current=canvas?.scene ?? game.scenes?.viewed;
-    const targets=destinations();
+    const targets=destinations(!hover);
     const user=game.user;
     const first=targets[0];
     if (!user || switching || !current || !first || (hover && targets.length<2)) return;
@@ -151,19 +169,20 @@ export function registerNetHud() {
       document.body.append(menu);
       position();
     }
-    button.setAttribute("aria-expanded","true");
+    switcher.setAttribute("aria-expanded","true");
   }
-  button.onclick=event=>{event.stopPropagation();open(false);};
-  button.onmouseenter=()=>{window.clearTimeout(closeTimer);open(true);};
+  switcher.onclick=event=>{event.stopPropagation();open();};
+  switcher.onmouseenter=()=>{window.clearTimeout(closeTimer);open(true);};
   menu.onmouseenter=()=>window.clearTimeout(closeTimer);
-  button.onmouseleave=menu.onmouseleave=()=>{
+  switcher.onmouseleave=menu.onmouseleave=()=>{
     if (list.childElementCount && menu.isConnected) closeTimer=window.setTimeout(close,300);
   };
   document.addEventListener("pointerdown",event=>{
-    if (menu.isConnected && !event.composedPath().includes(menu) && !event.composedPath().includes(button)) close();
+    if (menu.isConnected && !event.composedPath().includes(menu) && !event.composedPath().includes(switcher)) close();
   },true);
   document.addEventListener("keydown",event=>{if (event.key==="Escape") close();});
   window.addEventListener("resize",close);
+  const schedulePanel=registerNetActionHud(button,switcher,close);
   Hooks.once("ready",refresh);
   for (const hook of ["canvasReady","controlToken","createScene","updateScene","deleteScene"] as const) Hooks.on(hook,refresh);
   for (const hook of ["createToken","deleteToken"] as const) Hooks.on(hook,(token:TokenDocument)=>{
@@ -199,35 +218,55 @@ function registerWelcome() {
   Hooks.on("deleteScene",scene=>{if (current?.scene===scene) current.popup.close();});
 }
 
-function registerNetActionHud() {
+function meatspaceRunner(scene:Scene,selected?:TokenDocument) {
+  const user=game.user;
+  if (!user) return;
+  const connected=Array.from(game.scenes ?? []).filter(net=>linksFor(net)?.meatspaceSceneUuid===scene.uuid)
+    .flatMap(net=>runnersFor(net).filter(run=>!run.resident && (user.isGM || run.userId===user.id))
+      .map(run=>({scene:net,run})));
+  return (selected && connected.find(({run})=>run.bodyUuid===selected.uuid)) ??
+    connected.find(({run})=>run.userId===user.id);
+}
+
+function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElement,closeSceneMenu:()=>void) {
   const panel=document.createElement("section");
   panel.id="pnt-net-action-hud";
-  panel.setAttribute("aria-label","NET Actions");
-  panel.innerHTML='<i class="fas fa-microchip" aria-hidden="true"></i><span>NET Actions</span>';
+  panel.setAttribute("aria-label","Netrunner");
   let heading=identity();
-  panel.prepend(heading);
+  panel.append(heading);
   let identityKey="";
-  const value=panel.appendChild(document.createElement("output"));
-  const music=panel.appendChild(document.createElement("button"));
+  const controls=panel.appendChild(document.createElement("div"));
+  controls.className="pnt-net-panel-controls";
+  const music=controls.appendChild(document.createElement("button"));
   music.type="button";
   music.className="pnt-music-toggle";
   const speaker=music.appendChild(document.createElement("i"));
   speaker.setAttribute("aria-hidden","true");
+  let changingMusic=false;
   music.onclick=async()=>{
+    changingMusic=true;
     music.disabled=true;
     try {await toggleMusic();}
     catch (error) {ui.notifications?.warn(String(error));}
-    finally {music.disabled=false;schedule();}
+    finally {changingMusic=false;schedule();}
   };
-  const notice=panel.appendChild(document.createElement("small"));
+  controls.append(switcher);
+  const actions=panel.appendChild(document.createElement("div"));
+  actions.className="pnt-net-action-line";
+  actions.innerHTML='<i class="fas fa-microchip" aria-hidden="true"></i><span>NET Actions</span>';
+  const value=actions.appendChild(document.createElement("output"));
+  const notice=actions.appendChild(document.createElement("small"));
   notice.textContent="Resolve pending check";
   const details=panel.appendChild(document.createElement("div"));
   details.className="pnt-run-details";
   let detailKey="";
-  const anchorIds=["pneuma-eye-hud","pneuma-crewtools-calendar","pneuma-biomon-shortcut","pneuma-eye-attachments","scene-controls","navigation","scene-navigation"];
+  const anchorIds=["pneuma-crewtools-calendar","scene-controls","controls","navigation","scene-navigation"];
   let unsubscribeLayout:(()=>void)|undefined;
   let anchors:(HTMLElement|null)[]=[];
   let frame=0;
+  let sourceScene:Scene|undefined;
+  let expanded:boolean|undefined;
+  let docked=false;
   const sizeObserver=new ResizeObserver(schedule);
   const anchorObserver=new MutationObserver(schedule);
   const treeObserver=new MutationObserver(bindAnchors);
@@ -257,6 +296,9 @@ function registerNetActionHud() {
 
   function detach() {
     panel.remove();
+    docked=false;
+    toggle.setAttribute("aria-expanded","false");
+    closeSceneMenu();
     sizeObserver.disconnect();
     anchorObserver.disconnect();
     treeObserver.disconnect();
@@ -266,28 +308,38 @@ function registerNetActionHud() {
   }
 
   function refresh() {
-    const scene=canvas?.ready && canvas.scene;
-    const selected=scene && game.user?.isGM && canvas?.tokens?.controlled?.length===1 ? canvas.tokens.controlled[0]?.document : undefined;
-    const demon=selected && String(selected.actor?.type)==="demon" ? selected : undefined;
-    const run=scene && !demon && runFor(scene);
-    const avatar=demon ?? (run && scene.tokens.get(run.avatarId));
+    const current=canvas?.ready ? canvas.scene : undefined;
+    const selected=current && game.user?.isGM && canvas?.tokens?.controlled?.length===1 ? canvas.tokens.controlled[0]?.document : undefined;
+    const inNet=current && !!linksFor(current);
+    const tracked=current && !inNet ? meatspaceRunner(current,selected) : undefined;
+    const scene=tracked?.scene ?? (inNet ? current : undefined);
+    sourceScene=scene;
+    const demon=inNet && selected && String(selected.actor?.type)==="demon" ? selected : undefined;
+    const run=tracked?.run ?? (scene && !demon ? runFor(scene) : undefined);
+    const avatar=demon ?? (run && scene?.tokens.get(run.avatarId));
     const readout=avatar && getNetActionReadout(avatar);
-    const playlist=scene && selectedPlaylist();
-    if (!readout && !playlist) return detach();
-    panel.toggleAttribute("data-music-only",!readout);
-    panel.setAttribute("aria-label",readout ? "NET Actions" : "NET music");
-    music.hidden=!playlist;
-    if (playlist) {
-      const muted=musicMuted();
-      music.title=muted ? "Unmute NET music" : "Mute NET music";
-      music.setAttribute("aria-label",music.title);
-      speaker.className=muted ? "fa-solid fa-volume-xmark" : "fa-solid fa-volume-high";
-    }
-    const network=scene ? networkFor(scene) : undefined;
-    const nextKey=JSON.stringify([network?.logo,network?.publicName]);
+    const playlist=current && selectedPlaylist();
+    if (!current || (!readout && !playlist && !toggle.isConnected) || !(expanded ?? !!(readout || playlist))) return detach();
+    const muted=musicMuted();
+    music.disabled=!playlist || changingMusic;
+    music.title=!playlist ? "No NET music available" : muted ? "Unmute NET music" : "Mute NET music";
+    music.setAttribute("aria-label",music.title);
+    speaker.className=muted ? "fa-solid fa-volume-xmark" : "fa-solid fa-volume-high";
+    const targets=!scene && current ? destinations() : [];
+    const networkScene=scene ?? (targets.length===1 ? targets[0] : undefined);
+    const network=networkScene ? networkFor(networkScene) : undefined;
+    const name=network?.publicName || networkScene?.name || "NetSpace";
+    const nextKey=JSON.stringify([network?.logo,name]);
     if (identityKey!==nextKey) {
       identityKey=nextKey;
       const next=identity(network);
+      if (!network?.logo) {
+        const emblem=document.createElement("i");
+        emblem.className="fa-solid fa-network-wired";
+        emblem.setAttribute("aria-hidden","true");
+        next.prepend(emblem);
+      }
+      if (!network?.publicName) next.append(name);
       heading.replaceWith(next);
       heading=next;
     }
@@ -297,6 +349,8 @@ function registerNetActionHud() {
       treeObserver.observe(document.body,{childList:true,subtree:true});
       bindAnchors();
     }
+    toggle.setAttribute("aria-expanded","true");
+    actions.hidden=details.hidden=!readout;
     if (!readout) {
       panel.removeAttribute("title");
       position();
@@ -311,8 +365,14 @@ function registerNetActionHud() {
     const displayed=run && game.user?.isGM ? run : personal;
     const files=displayed?.session?.files ?? [];
     const discovery=displayed?.session?.discoveryPageUuid;
+    const nodes=displayed?.session?.nodeControls?.filter(node=>node.owner===displayed.id).map(node=>{
+      const token=scene?.tokens.get(node.id);
+      const object=token ?? scene?.tiles.get(node.id);
+      return {id:node.id,deviceUuid:node.deviceUuid,name:node.name ?? token?.name ?? "Control Node",
+        artwork:object?.texture?.src || controlNodeArtwork};
+    }) ?? [];
     const virus=personal?.virus;
-    const key=JSON.stringify([displayed?.id,files,discovery,virus,readout.blocked,readout.empty,readout.virusReason]);
+    const key=JSON.stringify([scene?.id,displayed?.id,files,discovery,nodes,virus,readout.blocked,readout.empty,readout.virusReason]);
     if (detailKey!==key && scene) {
       detailKey=key;
       details.replaceChildren();
@@ -366,33 +426,72 @@ function registerNetActionHud() {
         }
         link.append(document.createTextNode(file.title));
       }
+      if (displayed) for (const {id,name,deviceUuid,artwork} of nodes) {
+        const link=details.appendChild(document.createElement("button"));
+        link.type="button";
+        link.disabled=deviceUuid==="";
+        link.title=link.disabled ? "No linked token" : "Locate linked token for "+name;
+        if (artwork) {
+          const icon=link.appendChild(document.createElement("img"));
+          icon.src=artwork;
+          icon.alt="";
+        }
+        link.append(name);
+        link.onclick=async()=>{
+          try {
+            const run=runFor(scene,displayed.id);
+            const claim=run?.session?.nodeControls?.find(claim=>claim.id===id && claim.owner===run.id);
+            if (!claim) throw Error("You no longer control this node.");
+            const uuid=await controlDeviceUuid(scene,claim);
+            const device=uuid && physicalScene(scene)?.tokens.find(token=>token.uuid===uuid);
+            if (!device || !device.id || !device.parent || (device.hidden && !game.user?.isGM))
+              throw Error("The linked token is unavailable.");
+            await view(device.parent,device.id);
+            const token=device.object;
+            if (!canvas?.ready || canvas.scene!==device.parent || !token?.isVisible)
+              throw Error("The linked token is outside your current vision.");
+            await canvas.animatePan({...token.center,scale:Math.max(1,canvas.stage?.scale.x ?? 1),duration:250});
+          } catch (error) {ui.notifications?.warn(error instanceof Error ? error.message : String(error));}
+        };
+      }
     }
     position();
   }
 
   function position() {
-    const [eye,calendar,shortcut,attachments,controls,nav,sceneNav]=anchors.map(visibleBounds);
-    const dock=!eye && calendar ? shortcutAPI()?.getPopupPosition?.() : undefined;
-    const anchor=eye ?? calendar ?? shortcut;
-    const origin=dock?.left ?? anchor?.left ?? (controls?.right ?? 64)+8;
+    const [calendar,sceneControls,legacyControls,nav,sceneNav]=anchors.map(visibleBounds);
+    const controlEdge=(sceneControls ?? legacyControls)?.right;
+    const shared=calendar ? shortcutAPI()?.getPopupPosition?.() ?? {
+      left:Math.max(calendar.left,(controlEdge ?? 0)+8),
+      top:calendar.bottom+8,
+    } : undefined;
     const zoom=panel.currentCSSZoom || 1;
-    const {width,height}=panel.getBoundingClientRect();
-    const left=Math.max(8,Math.min(origin,window.innerWidth-width-8));
-    let top=dock?.top ?? (anchor ? anchor.bottom+8 : Math.max(16,((nav ?? sceneNav)?.bottom ?? 0)+8));
-    // A shortcut or popup origin can sit inside the full Crew HUD.
-    for (const bounds of [calendar,attachments]) {
-      if (bounds && bounds.right>left && bounds.left<left+width && bounds.top<top+height+8) {
-        top=Math.max(top,bounds.bottom+8);
-      }
-    }
+    const left=shared?.left ?? Math.max(8,Math.min((controlEdge ?? 64)+8,
+      window.innerWidth-panel.getBoundingClientRect().width-8));
+    const top=shared?.top ?? Math.max(16,((nav ?? sceneNav)?.bottom ?? 0)+8);
     panel.style.left=left/zoom+"px";
     panel.style.top=top/zoom+"px";
+    const opened=!!shared && !docked;
+    docked=!!shared;
+    if (opened) document.dispatchEvent(new Event("pneumaCrewNetrunnerOpened"));
   }
 
   function schedule() {
     if (!frame) frame=requestAnimationFrame(()=>{frame=0;refresh();});
   }
 
+  toggle.onclick=event=>{
+    event.stopPropagation();
+    expanded=!panel.isConnected;
+    refresh();
+  };
+  const closeDockedPanel=()=>{
+    if (!docked) return;
+    expanded=false;
+    detach();
+  };
+  for (const event of ["pneumaCrewMapOpened","pneumaCrewBiomonitorOpened","pneumaCrewWeatherOpened"])
+    document.addEventListener(event,closeDockedPanel);
   Hooks.on("ready",schedule);
   Hooks.on("controlToken",schedule);
   Hooks.on("canvasReady",schedule);
@@ -402,12 +501,14 @@ function registerNetActionHud() {
     detach();
   });
   Hooks.on("updateScene",scene=>{
-    if (scene===canvas?.scene || linksFor(scene)?.meatspaceSceneUuid===canvas?.scene?.uuid) schedule();
+    if (scene===canvas?.scene || scene===sourceScene || linksFor(scene)?.meatspaceSceneUuid===canvas?.scene?.uuid) schedule();
   });
   Hooks.on("deleteScene",schedule);
-  Hooks.on("updateToken",token=>{if (token.parent===canvas?.scene) schedule();});
+  Hooks.on("updateToken",token=>{if (token.parent===canvas?.scene || token.parent===sourceScene) schedule();});
+  Hooks.on("updateTile",tile=>{if (tile.parent===sourceScene) schedule();});
   for (const hook of ["updateCombat","deleteCombat","updateCombatant","updateActor","updateItem","createItem","deleteItem",
     "createActiveEffect","updateActiveEffect","deleteActiveEffect","updateUser"] as const) Hooks.on(hook,schedule);
   window.addEventListener("resize",schedule);
   Hooks.on("updateWorldTime",schedule);
+  return schedule;
 }

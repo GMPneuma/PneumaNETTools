@@ -1,7 +1,7 @@
 import { MODULE_ID } from "./netarch/constants.js";
 import { ensureNETToolsFolder, WORLD_FOLDERS } from "./netarch/world-folders.js";
 
-const actorFolders = [WORLD_FOLDERS.blackIce, WORLD_FOLDERS.blanks, WORLD_FOLDERS.demon,
+const actorFolders = [WORLD_FOLDERS.blackIce, WORLD_FOLDERS.blanks, WORLD_FOLDERS.cameras, WORLD_FOLDERS.demon,
   WORLD_FOLDERS.netObjects, WORLD_FOLDERS.programs] as const;
 
 type BundledActor = {

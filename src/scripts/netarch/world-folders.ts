@@ -5,6 +5,7 @@ export const WORLD_FOLDERS = {
   netarchAPs:"Access Points",
   blackIce:"BlackICE",
   blanks:"Blanks",
+  cameras:"Cameras",
   demon:"Demon",
   netObjects:"NetObjects",
   programs:"Programs",

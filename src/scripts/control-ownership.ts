@@ -2,27 +2,30 @@ import { linksFor, physicalScene } from "./access.js";
 import type { NetRun } from "./run-party.js";
 
 type Grant = {actorId:string; userId:string; previous:number|null};
-export type NodeControl = {id:string; owner?:string; total?:number; lastTurn?:string; grant?:Grant};
+export type NodeControl = {id:string; name?:string; owner?:string; total?:number; lastTurn?:string; grant?:Grant; deviceUuid?:string};
 
 // A runner can only be connected once. Keep the original permission on every
 // claim for the same actor so the last node released restores it after reload.
-export async function controlGrant(scene:Scene,run:NetRun,uuid:string|undefined,controls:NodeControl[]) {
+export async function preparePlayerControl(scene:Scene,run:NetRun,uuid:string|undefined,controls:NodeControl[]):
+  Promise<{grant?:Grant; reveal?:TokenDocument}> {
   const user=game.users?.get(run.userId);
-  if (!uuid || run.demon || !user || user.isGM) return;
+  if (!uuid || run.demon || !user || user.isGM) return {};
   const token=physicalScene(scene)?.tokens.find(candidate=>candidate.uuid===uuid);
   const actor=token?.baseActor ?? (token?.actorLink ? token.actor : undefined);
-  if (!actor?.id) return;
+  if (!actor?.id) return {};
   const existing=controls.find(node=>node.grant?.userId===run.userId && node.grant.actorId===actor.id);
-  if (existing) return existing.grant;
-  if (actor.testUserPermission(user,"OWNER")) return;
-  // Never let a player redirect a GM permission grant by editing the source item.
+  const needsGrant=!existing && !actor.testUserPermission(user,"OWNER");
+  const reveal=token?.hidden && token.actor && foundry.utils.getProperty(token,"flags.pneuma-scenetools.hazardBody") ? token : undefined;
+  if (!needsGrant && !reveal) return {grant:existing?.grant};
+  // A player-editable source cannot direct a GM ownership or visibility change.
   const architecture=linksFor(scene)?.architectureUuid;
   const item=architecture && await fromUuid(architecture);
   if (!(item instanceof Item) || game.users?.some(player=>!player.isGM && item.canUserModify?.(player,"update"))) {
-    ui.notifications?.warn("Automatic Control Node ownership requires a GM-managed NET Architecture.");
-    return;
+    ui.notifications?.warn("Automatic Control Node ownership and reveal require a GM-managed NET Architecture.");
+    return {grant:existing?.grant};
   }
-  return {actorId:actor.id,userId:run.userId,previous:actor.ownership[run.userId] ?? null};
+  const grant=needsGrant ? {actorId:actor.id,userId:run.userId,previous:actor.ownership[run.userId] ?? null} : existing?.grant;
+  return {grant,reveal};
 }
 
 // Apply a takeover in one update per actor. If the scene write fails, restore

@@ -1,5 +1,62 @@
 [
   {
+    "id": "camera-45",
+    "folder": "Cameras",
+    "actor": {
+      "name": "Security Camera (45°)",
+      "type": "mook",
+      "img": "modules/pneuma-nettools/assets/net-actors/security-camera.png",
+      "prototypeToken": {
+        "name": "Security Camera (45°)",
+        "actorLink": false,
+        "width": 0.5,
+        "height": 0.5,
+        "rotation": 0,
+        "lockRotation": false,
+        "texture": { "src": "modules/pneuma-nettools/assets/net-actors/security-camera.png" },
+        "sight": { "enabled": true, "angle": 45, "range": 20, "visionMode": "basic" }
+      }
+    }
+  },
+  {
+    "id": "camera-90",
+    "folder": "Cameras",
+    "actor": {
+      "name": "Security Camera (90°)",
+      "type": "mook",
+      "img": "modules/pneuma-nettools/assets/net-actors/security-camera.png",
+      "prototypeToken": {
+        "name": "Security Camera (90°)",
+        "actorLink": false,
+        "width": 0.5,
+        "height": 0.5,
+        "rotation": 0,
+        "lockRotation": false,
+        "texture": { "src": "modules/pneuma-nettools/assets/net-actors/security-camera.png" },
+        "sight": { "enabled": true, "angle": 90, "range": 20, "visionMode": "basic" }
+      }
+    }
+  },
+  {
+    "id": "camera-135",
+    "folder": "Cameras",
+    "actor": {
+      "name": "Security Camera (135°)",
+      "type": "mook",
+      "img": "modules/pneuma-nettools/assets/net-actors/security-camera.png",
+      "prototypeToken": {
+        "name": "Security Camera (135°)",
+        "actorLink": false,
+        "width": 0.5,
+        "height": 0.5,
+        "rotation": 0,
+        "lockRotation": false,
+        "texture": { "src": "modules/pneuma-nettools/assets/net-actors/security-camera.png" },
+        "sight": { "enabled": true, "angle": 135, "range": 20, "visionMode": "basic" }
+      }
+    }
+  },
+  {
     "id": "ice-asp",
     "folder": "BlackICE",
     "actor": {
