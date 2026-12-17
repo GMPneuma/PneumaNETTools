@@ -1,5 +1,6 @@
 import { entranceSides, resolveBackground, type EntranceSide, type SceneBackground } from "./architecture-backgrounds.js";
 import { objectCatalog, type CatalogEntry } from "./architecture-catalog.js";
+import { isAP } from "./netarch/model.js";
 
 const layoutPath = "flags.pneuma-nettools.architecture";
 const branches = "abcdefgh";
@@ -405,6 +406,10 @@ function validateObjects(draft: ArchDraft, catalog: CatalogEntry[]) {
       if (!object.id || ids.has(object.id)) fail("Each object needs a unique identity.");
       ids.add(object.id);
       const entry = catalog.find((candidate) => candidate.id === object.kind);
+      const tokenUuid=object.properties.tokenUuid;
+      if (typeof tokenUuid==="string" && tokenUuid && typeof fromUuidSync==="function" &&
+          isAP(fromUuidSync(tokenUuid as TokenDocument["uuid"]) as TokenDocument|null))
+        fail("Access Points cannot be linked to Control Nodes. Clear the link on floor " + floor.depth + floor.branch + ".");
       for (const field of entry?.fields ?? []) {
         // Catalog values and historical snapshots are read-only on a floor.
         if (field.type !== "number" || !field.instanceOnly) continue;

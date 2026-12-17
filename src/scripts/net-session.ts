@@ -19,6 +19,7 @@ import { applyProgramEffect, iceCheckModifier, igniteRunner, pursuingIce, slideP
 import { breakNetStealth } from "./net-stealth.js";
 import type { NetRun } from "./run.js";
 import { netRestricted, planNetEffects } from "./net-effects.js";
+import { isAP } from "./netarch/model.js";
 
 const scope = "flags.pneuma-nettools.";
 const revealedFloorsPath = scope+"run.revealedFloors";
@@ -486,6 +487,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
   const node=control ? state.nodeControls.find(row=>row.id===target.id) : undefined;
   const isDevice=node?.owner===run.id;
   const linkedDevice=control ? physicalScene(scene)?.tokens.find(token=>token.uuid===target.tokenUuid) : undefined;
+  if (isAP(linkedDevice)) throw Error("This Control Node is linked to an Access Point. Ask the GM to change the link.");
   const sceneTools=linkedDevice && game.modules?.get("pneuma-scenetools") as {active?:boolean;api?:{
     hazardCounter?:{hasControl?(token:TokenDocument):boolean};
   }}|undefined;

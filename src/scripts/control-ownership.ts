@@ -1,5 +1,6 @@
 import { linksFor, physicalScene } from "./access.js";
 import type { NetRun } from "./run-party.js";
+import { isAP } from "./netarch/model.js";
 
 type Grant = {actorId:string; userId:string; previous:number|null};
 export type NodeControl = {id:string; name?:string; owner?:string; total?:number; lastTurn?:string; grant?:Grant; deviceUuid?:string};
@@ -11,6 +12,7 @@ export async function preparePlayerControl(scene:Scene,run:NetRun,uuid:string|un
   const user=game.users?.get(run.userId);
   if (!uuid || run.demon || !user || user.isGM) return {};
   const token=physicalScene(scene)?.tokens.find(candidate=>candidate.uuid===uuid);
+  if (isAP(token)) throw Error("Access Points cannot be linked to Control Nodes.");
   const actor=token?.baseActor ?? (token?.actorLink ? token.actor : undefined);
   if (!actor?.id) return {};
   const existing=controls.find(node=>node.grant?.userId===run.userId && node.grant.actorId===actor.id);

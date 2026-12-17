@@ -4,6 +4,7 @@ import { networkFor, networkName } from "./network.js";
 import { accessPointData, linksFor, physicalScene, revealedArchitectures } from "./access.js";
 import { DEFAULT_OBJECTS } from "./architecture-catalog.js";
 import { changesSeatFields } from "./netarch/changed-fields.js";
+import { isAP } from "./netarch/model.js";
 import { shortcutActions, view, type InterfaceAction } from "./interface.js";
 import { linkedPage } from "./journal-pages.js";
 import { controlDeviceUuid } from "./net-session.js";
@@ -444,7 +445,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
             if (!claim) throw Error("You no longer control this node.");
             const uuid=await controlDeviceUuid(scene,claim);
             const device=uuid && physicalScene(scene)?.tokens.find(token=>token.uuid===uuid);
-            if (!device || !device.id || !device.parent || (device.hidden && !game.user?.isGM))
+            if (!device || isAP(device) || !device.id || !device.parent || (device.hidden && !game.user?.isGM))
               throw Error("The linked token is unavailable.");
             await view(device.parent,device.id);
             const token=device.object;

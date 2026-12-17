@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 - 2026-12-17
+
+- Exclude Access Points from the Control Node token picker and block existing Access Point links from being used during a run. Replace an existing link or choose **None**, then rebuild the NetSpace scene.
+
 ## 0.6.0 - 2026-12-16
 
 - Added standalone Security Camera actors with 45°, 90°, and 135° vision angles under **Actors > NETTools > Cameras**. They can be linked to Control Nodes.

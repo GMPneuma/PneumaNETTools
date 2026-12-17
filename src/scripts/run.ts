@@ -3,6 +3,7 @@ import {offerEntry,expireEntry,takeEntry,swapPrograms} from "./deck-actions.js";
 import {finishGear} from "./deck-recovery.js";
 import {currentDeck,gear,protectedExit,deckDisabled} from "./deck-gear.js";
 import {changesSeatFields} from "./netarch/changed-fields.js";
+import {isAP} from "./netarch/model.js";
 import {cardDamage, markDamageApplying, rollCardDamage} from "./net-damage.js";
 import {confirmAction} from "./confirmation.js";
 import {atRoot,progressVirus,registerVirusTurns,requestVirus,roundKey} from "./virus.js";
@@ -991,6 +992,7 @@ async function processCommand(command: Command, user: User) {
     if (command.activity.id==="device-attack") {
       const {target,deviceUuid}=command.activity;
       const device=physicalScene(scene)?.tokens.find(token=>token.uuid===deviceUuid);
+      if (isAP(device)) throw Error("Access Points cannot be operated through Control Nodes.");
       const state=run.session;
       const claim=state?.nodeControls.find(node=>node.id===target && node.owner===run.id);
       if (!device?.actor?.testUserPermission(user,"OWNER") || !state || !claim ||
@@ -1121,7 +1123,7 @@ function canActForRunner(run:NetRun,user:User|null|undefined,explicitRun:boolean
 }
 
 function* deviceClaims(token:TokenDocument) {
-  if (!token.parent) return;
+  if (!token.parent || isAP(token)) return;
   for (const scene of game.scenes ?? []) {
     if (linksFor(scene)?.meatspaceSceneUuid!==token.parent.uuid) continue;
     const runs=runnersFor(scene);

@@ -2,6 +2,7 @@ import { confirmAction } from "./confirmation.js";
 import { discoveryFor, saveDiscovery } from "./pathfinder.js";
 import { isCrewJournal } from "./journal-pages.js";
 import { linksFor, physicalScene } from "./access.js";
+import { isAP } from "./netarch/model.js";
 import { isIceEntry, CUSTOM_ART, catalogChoiceInput, objectCatalog, rootArtwork, type CatalogEntry, type CatalogField } from "./architecture-catalog.js";
 import { archiveBackground, backgroundChoices, meatspaceBackground, meatspaceBackgroundSource, renderBackgroundPreview } from "./architecture-backgrounds.js";
 import { architectureScenes, hasExistingBackground, rebuildNetSpaceScene } from "./architecture-scene.js";
@@ -498,7 +499,8 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       if (link?.architectureUuid === this.item.uuid) hostIds.add(link.meatspaceSceneUuid);
     }
     const host = hostIds.size === 1 ? scenes.find(scene=>hostIds.has(scene.uuid) && (game.user?.isGM || scene.visible)) : undefined;
-    const tokens = (host?.tokens.contents ?? []).filter(token=>game.user?.isGM || !token.hidden);
+    const visible = (host?.tokens.contents ?? []).filter(token=>game.user?.isGM || !token.hidden);
+    const tokens = visible.filter(token=>!isAP(token));
     tokens.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}) || a.id!.localeCompare(b.id!));
     const select = node("select");
     select.dataset.property = "tokenUuid";
@@ -512,7 +514,8 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       select.add(new Option(label,token.uuid));
     }
     if (saved && !tokens.some(token=>token.uuid === saved)) {
-      const missing = new Option("Unavailable token (saved)",saved);
+      const accessPoint = visible.some(token=>token.uuid===saved && isAP(token));
+      const missing = new Option(accessPoint ? "Access Point (choose another token)" : "Unavailable token (saved)",saved);
       missing.disabled = true;
       select.add(missing);
     }

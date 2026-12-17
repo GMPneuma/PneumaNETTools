@@ -79,6 +79,20 @@ function placed(id, kind, overrides = {}) {
   return { id, kind, description: "", dv: "N/A", blackice: "--", properties: {}, ...overrides };
 }
 
+test("an architecture cannot save an Access Point as a Control Node device",async t=>{
+  const item=nativeItem(),draft=readArchitecture(item);
+  const node=placed("node","controlnode",{dv:"10",properties:{tokenUuid:"Scene.meat.Token.ap"}});
+  draft.floors[0].objects.push(node);
+  const prior=globalThis.fromUuidSync;
+  globalThis.fromUuidSync=uuid=>uuid.endsWith(".ap") ? {flags:{"pneuma-nettools":{accessPoint:true}}} : {flags:{}};
+  t.after(()=>{globalThis.fromUuidSync=prior;});
+  await assert.rejects(saveArchitecture(item,draft),/Access Points cannot be linked/);
+  assert.deepEqual(item.updates,[]);
+  node.properties.tokenUuid="Scene.meat.Token.camera";
+  const saved=await saveArchitecture(item,draft);
+  assert.equal(saved.floors[0].objects[0].properties.tokenUuid,node.properties.tokenUuid);
+});
+
 test("native rows at the same address share a floor; each representable object stays in system.floors", async () => {
   const original = [
     nativeRow(0, "password", { dv: "8", branch: null, description: "Password hint", vendor: { x: 1 } }),

@@ -1815,6 +1815,8 @@ test("token blindness updates vision, effects, and visible artwork without chang
 
 async function controlFixture(t){
   const f=await fixture(t);
+  f.device={...f.ap,id:"device",uuid:f.meat.uuid+".Token.device",name:"Camera",flags:{}};
+  f.meat.tokens.set(f.device.id,f.device);
   const ns="flags.pneuma-nettools.";
   f.net.tiles.clear();
   delete f.net.flags["pneuma-nettools"].obstacle;
@@ -1825,7 +1827,7 @@ async function controlFixture(t){
   f.arch.system.floors[0].content="CPR.netArchitecture.floor.options.controlnode";
   f.arch.system.floors[0].index=0;
   write(f.arch,ns+"architecture",{version:2,floors:[{id:"a",depth:1,branch:"a",slots:[
-    {index:0,id:"slot",properties:{tokenUuid:f.ap.uuid}}]}]});
+    {index:0,id:"slot",properties:{tokenUuid:f.device.uuid}}]}]});
   for(const id of ["node","second"]) f.net.tokens.set(id,{id,x:100,y:100,width:1,height:1,hidden:false,
     getCenterPoint:tokenCenter,get _source(){return this;},flags:{"pneuma-nettools":{generatedObject:{kind:"controlnode",floorId:"a",slot:0}}}});
   globalThis.document={createElement:()=>({textContent:"",outerHTML:"<p></p>",append(){},setAttribute(){}})};
@@ -2151,9 +2153,32 @@ function linkedDevice(f,ownership={default:0,runner:2}){
   const base={id:"device",ownership,async update(changes){documentUpdate.call(this,changes);},
     testUserPermission(user){return (ownership[user.id] ?? ownership.default)===3;}};
   game.actors.set(base.id,base);
-  Object.assign(f.ap,{baseActor:base,actorId:base.id,actorLink:false,actor:{id:base.id}});
+  Object.assign(f.device,{baseActor:base,actorId:base.id,actorLink:false,actor:{id:base.id}});
   return ownership;
 }
+
+test("an Access Point cannot be claimed or activated through an old Control Node link",async t=>{
+  const f=await controlFixture(t);
+  const ownership=linkedDevice(f);
+  f.device.flags["pneuma-nettools"]={accessPoint:true};
+  f.device.actor.testUserPermission=()=>true;
+  await f.command(f.runner,"join",f.body,f.ap);
+  const before=f.remaining;
+  const activity={id:"control",target:"node"};
+  await assert.rejects(f.call(f.runner,"runActivity",f.net,activity),/linked to an Access Point/);
+  assert.equal(f.remaining,before);
+  assert.equal(ownership.runner,2);
+  assert.deepEqual(f.run.session?.nodeControls ?? [],[]);
+  write(f.net,"flags.pneuma-nettools.run.shared.nodeControls",[{id:"node",owner:f.run.id,deviceUuid:f.device.uuid}]);
+  assert.equal(f.call(f.gm,"hasDeviceControl",f.device),false);
+  assert.equal(await f.call(f.runner,"getDeviceAttack",f.device),undefined);
+  await assert.rejects(f.call(f.runner,"runActivity",f.net,activity),/linked to an Access Point/);
+  await assert.rejects(f.call(f.runner,"sendCommand",{
+    sceneId:f.net.id,runId:f.run.id,action:"act",turnKey:"fight/1/0/runnerRow",total:null,
+    bodyUuid:null,accessPointUuid:null,activity:{id:"device-attack",target:"node",deviceUuid:f.device.uuid},
+  }),/Access Points/);
+  assert.equal(f.remaining,before);
+});
 
 test("GM targeting a Control Node spends the selected player's action and grants that player ownership",async t=>{
   const f=await controlFixture(t);
@@ -2175,16 +2200,16 @@ test("a player claim reveals only its linked Hazard Actor, even if the player al
   linkedDevice(f,{default:0,runner:3});
   const deck=f.actor.getEquippedCyberdeck();
   await f.command(f.runner,"join",f.body,f.ap);
-  f.ap.hidden=true;
-  write(f.ap,"flags.pneuma-scenetools.hazardBody","hazard");
-  const other={...f.ap,id:"other-hazard",uuid:f.meat.uuid+".Token.other-hazard"};
+  f.device.hidden=true;
+  write(f.device,"flags.pneuma-scenetools.hazardBody","hazard");
+  const other={...f.device,id:"other-hazard",uuid:f.meat.uuid+".Token.other-hazard"};
   f.meat.tokens.set(other.id,other);
   deck.createRoll=()=>({resultTotal:1,async roll(){}});
   await f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"});
-  assert.equal(f.ap.hidden,true,"a failed check does not reveal the hazard");
+  assert.equal(f.device.hidden,true,"a failed check does not reveal the hazard");
   assert.deepEqual(f.run.session.nodeControls,[]);
   write(other,"flags.pneuma-scenetools.hazardBody","other");
-  f.ap.update=async function(changes,options){
+  f.device.update=async function(changes,options){
     assert.equal(game.user,f.gm);
     assert.equal(f.run.session.nodeControls[0].owner,f.run.id,"visibility follows the committed claim");
     assert.equal(options.pan,false);
@@ -2192,10 +2217,10 @@ test("a player claim reveals only its linked Hazard Actor, even if the player al
   };
   deck.createRoll=()=>({resultTotal:16,async roll(){}});
   await f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"});
-  assert.equal(f.ap.hidden,false);
+  assert.equal(f.device.hidden,false);
   assert.equal(other.hidden,true);
   await f.call(f.gm,"endRunnerConnection",f.net,f.run.id);
-  assert.equal(f.ap.hidden,false,"ending control keeps the discovered hazard visible");
+  assert.equal(f.device.hidden,false,"ending control keeps the discovered hazard visible");
 });
 
 test("device attacks use the exact linked token and spend the claiming runner's activation",async t=>{
@@ -2203,28 +2228,28 @@ test("device attacks use the exact linked token and spend the claiming runner's 
   const ns="flags.pneuma-nettools.";
   const second=addRunnerBody(f,"solo",f.solo);
   linkedDevice(f);
-  f.ap.actor.testUserPermission=user=>user.isGM || f.ap.baseActor.testUserPermission(user);
+  f.device.actor.testUserPermission=user=>user.isGM || f.device.baseActor.testUserPermission(user);
   f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:11,async roll(){}});
   await f.command(f.runner,"join",f.body,f.ap);
   const firstRun=f.run.id;
   await f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"},firstRun);
   const claim=flag(f.net,ns+"run.shared").nodeControls[0];
-  assert.equal(claim.deviceUuid,f.ap.uuid);
+  assert.equal(claim.deviceUuid,f.device.uuid);
   const node=f.net.tokens.get("node");
   f.net.tokens.delete("node");
-  assert.equal((await f.call(f.runner,"getDeviceAttack",f.ap)).actor,f.actor,
+  assert.equal((await f.call(f.runner,"getDeviceAttack",f.device)).actor,f.actor,
     "the player can resolve a stored claim without having its NET token in view");
   f.net.tokens.set("node",node);
   delete claim.deviceUuid;
   flag(node,ns+"generatedObject").floorId="old-floor";
   f.net.regions=new Collection([floorRegion("room-region",0,500)]);
   flag(f.net,ns+"runMap").rooms[0].regionId="room-region";
-  assert.equal(await f.call(f.runner,"getDeviceAttack",{...f.ap,uuid:"Scene.meat.Token.copy"}),undefined);
-  await assert.rejects(f.call(f.solo,"getDeviceAttack",f.ap),/Another runner controls/);
-  const attack=await f.call(f.runner,"getDeviceAttack",f.ap);
+  assert.equal(await f.call(f.runner,"getDeviceAttack",{...f.device,uuid:"Scene.meat.Token.copy"}),undefined);
+  await assert.rejects(f.call(f.solo,"getDeviceAttack",f.device),/Another runner controls/);
+  const attack=await f.call(f.runner,"getDeviceAttack",f.device);
   assert.equal(attack.actor,f.actor);
   const {controlDeviceUuid}=await import("../dist/scripts/net-session.js");
-  assert.equal(await as(f.runner,()=>controlDeviceUuid(f.net,claim)),f.ap.uuid);
+  assert.equal(await as(f.runner,()=>controlDeviceUuid(f.net,claim)),f.device.uuid);
   assert.equal(attack.operatorTokenUuid,f.body.uuid);
   assert.equal(attack.combat,f.combat);
   const before=f.remaining;
@@ -2238,45 +2263,45 @@ test("device attacks use the exact linked token and spend the claiming runner's 
   f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:15,async roll(){}});
   const nextRun=f.call(f.solo,"runFor",f.net);
   await f.call(f.solo,"runActivity",f.net,{id:"control",target:"node"},nextRun.id);
-  assert.equal((await f.call(f.solo,"getDeviceAttack",f.ap)).actor,second.actor);
-  await assert.rejects(f.call(f.runner,"getDeviceAttack",f.ap),/Another runner controls/);
+  assert.equal((await f.call(f.solo,"getDeviceAttack",f.device)).actor,second.actor);
+  await assert.rejects(f.call(f.runner,"getDeviceAttack",f.device),/Another runner controls/);
   await f.call(f.gm,"endRunnerConnection",f.net,firstRun);
   await assert.rejects(as(f.runner,()=>attack.commit()),/run changed/i);
   await f.call(f.gm,"endRunnerConnection",f.net,nextRun.id);
-  assert.equal(await f.call(f.solo,"getDeviceAttack",f.ap),undefined);
+  assert.equal(await f.call(f.solo,"getDeviceAttack",f.device),undefined);
 });
 
 test("NET-controlled hazard attacks reserve the hazard allowance before spending a NET Action",async t=>{
   const f=await controlFixture(t);
   linkedDevice(f);
-  f.ap.actor.testUserPermission=user=>f.ap.baseActor.testUserPermission(user);
-  write(f.ap,"flags.pneuma-scenetools.hazardBody","hazard");
+  f.device.actor.testUserPermission=user=>f.device.baseActor.testUserPermission(user);
+  write(f.device,"flags.pneuma-scenetools.hazardBody","hazard");
   f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:11,async roll(){}});
   await f.command(f.runner,"join",f.body,f.ap);
   const beforeControl=f.remaining;
-  const physical={hasControl:token=>token===f.ap};
+  const physical={hasControl:token=>token===f.device};
   game.modules=new Map([["pneuma-scenetools",{active:true,api:{hazardCounter:physical}}]]);
   await assert.rejects(f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"}),/already operating/);
   assert.equal(f.remaining,beforeControl);
   physical.hasControl=()=>false;
   await f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"});
-  assert.equal(f.call(f.gm,"hasDeviceControl",f.ap),true);
-  assert.equal(f.call(f.gm,"hasDeviceControl",{...f.ap,uuid:"Scene.meat.Token.copy"}),false);
-  const attack=await f.call(f.runner,"getDeviceAttack",f.ap);
+  assert.equal(f.call(f.gm,"hasDeviceControl",f.device),true);
+  assert.equal(f.call(f.gm,"hasDeviceControl",{...f.device,uuid:"Scene.meat.Token.copy"}),false);
+  const attack=await f.call(f.runner,"getDeviceAttack",f.device);
   const before=f.remaining;
   const api={async reserveControlledHazardAttack(device,apply){
     assert.equal(game.user,f.gm);
-    assert.equal(device,f.ap);
+    assert.equal(device,f.device);
     throw Error("Hazard allowance spent");
   }};
   game.modules=new Map([["pneuma-combattools",{active:true,api}]]);
   await assert.rejects(as(f.runner,()=>attack.commit()),/Hazard allowance spent/);
   assert.equal(f.remaining,before);
-  api.reserveControlledHazardAttack=async(device,apply)=>{assert.equal(device,f.ap);await apply();};
+  api.reserveControlledHazardAttack=async(device,apply)=>{assert.equal(device,f.device);await apply();};
   await as(f.runner,()=>attack.commit());
   assert.equal(f.remaining,before-1);
   await f.call(f.gm,"endRunnerConnection",f.net,f.run.id);
-  assert.equal(f.call(f.gm,"hasDeviceControl",f.ap),false);
+  assert.equal(f.call(f.gm,"hasDeviceControl",f.device),false);
 });
 
 test("replacing a hazard token updates both saved and built links and rolls them back on failure",async t=>{
@@ -2288,16 +2313,16 @@ test("replacing a hazard token updates both saved and built links and rolls them
   f.net.update=async change=>{documentUpdate.call(f.net,change);return f.net;};
   game.items=new Collection([f.arch]);
   write(f.net,path+"builtLayout",buildLayout(f.arch.uuid,readArchitecture(f.arch)));
-  const replacement={...f.ap,id:"replacement",uuid:f.meat.uuid+".Token.replacement"};
+  const replacement={...f.device,id:"replacement",uuid:f.meat.uuid+".Token.replacement"};
   f.meat.tokens.set(replacement.id,replacement);
   const authored=()=>flag(f.arch,path+"architecture").floors[0].slots[0].properties.tokenUuid;
   const built=()=>flag(f.net,path+"builtLayout").floors[0].objects[0].properties.tokenUuid;
-  const replace=(apply)=>as(f.gm,()=>withReplacedDeviceLinks(f.ap,replacement,apply));
-  assert.equal(authored(),f.ap.uuid);
-  assert.equal(built(),f.ap.uuid);
+  const replace=(apply)=>as(f.gm,()=>withReplacedDeviceLinks(f.device,replacement,apply));
+  assert.equal(authored(),f.device.uuid);
+  assert.equal(built(),f.device.uuid);
   await assert.rejects(replace(async()=>{throw Error("Hazard save cancelled");}),/Hazard save cancelled/);
-  assert.equal(authored(),f.ap.uuid);
-  assert.equal(built(),f.ap.uuid);
+  assert.equal(authored(),f.device.uuid);
+  assert.equal(built(),f.device.uuid);
   await replace(async()=>{});
   assert.equal(authored(),replacement.uuid);
   assert.equal(built(),replacement.uuid);
@@ -2390,11 +2415,11 @@ test("player-editable architectures cannot redirect Owner grants",async t=>{
   f.arch.canUserModify=user=>user===f.runner;
   f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:11,async roll(){}});
   await f.command(f.runner,"join",f.body,f.ap);
-  f.ap.hidden=true;
-  write(f.ap,"flags.pneuma-scenetools.hazardBody","hazard");
+  f.device.hidden=true;
+  write(f.device,"flags.pneuma-scenetools.hazardBody","hazard");
   await f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"});
   assert.equal(permissions.runner,2);
-  assert.equal(f.ap.hidden,true);
+  assert.equal(f.device.hidden,true);
 });
 
 async function demonFixture(t){

@@ -898,7 +898,10 @@ test("catalog defaults and placed architecture objects keep separate fields and 
     const tokenField = card => card.getByRole("combobox",{name:"Link to Token",exact:true});
     assert.equal(await tokenField(first).isDisabled(),true);
     await page.evaluate(async()=>{
-      const host={uuid:"Scene.meat",name:"Main",tokens:{contents:[{id:"cam",uuid:"Scene.meat.Token.cam",name:"Lobby camera",x:1,y:1}]}};
+      const camera={id:"cam",uuid:"Scene.meat.Token.cam",name:"Lobby camera",x:1,y:1};
+      const accessPoint={id:"ap",uuid:"Scene.meat.Token.ap",name:"Lobby Access Point",x:1,y:1,
+        flags:{"pneuma-nettools":{accessPoint:true}}};
+      const host={uuid:"Scene.meat",name:"Main",tokens:{contents:[camera,accessPoint]}};
       const net={uuid:"Scene.net",name:"NET",background:{src:"net.webp"},canUserModify:()=>true,
         flags:{"pneuma-nettools":{links:{architectureUuid:item.uuid,meatspaceSceneUuid:host.uuid}}}};
       game.scenes={contents:[host,net,{...host,uuid:"Scene.other",tokens:{contents:[{name:"Wrong scene",uuid:"Scene.other.Token.cam"}]}}],

@@ -1,6 +1,7 @@
 import {linksFor} from "./access.js";
 import {hasDeviceControl} from "./run.js";
 import {onGMQueue} from "./run-channel.js";
+import {isAP} from "./netarch/model.js";
 
 const architecturePath="flags.pneuma-nettools.architecture";
 const builtPath="flags.pneuma-nettools.builtLayout";
@@ -22,6 +23,7 @@ export async function withReplacedDeviceLinks(previous:TokenDocument,replacement
       previous===replacement || previous.parent.tokens.get(previous.id!)!==previous ||
       previous.parent.tokens.get(replacement.id!)!==replacement)
     throw Error("Choose two existing tokens on the same scene to update Control Node links.");
+  if (isAP(replacement)) throw Error("Access Points cannot be linked to Control Nodes.");
   async function collectEdits() {
     const edits:Rewrite[]=[];
     const add=(doc:Scene|Item,path:string)=>{
