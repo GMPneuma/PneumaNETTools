@@ -3,7 +3,7 @@ import { MODULE_ID, iconPath } from "./constants.js";
 import { apData, canSeeAP, canSeePulse, isAP, pulseProgress } from "./model.js";
 import { colorFor, serverNow } from "./actions.js";
 import { setting } from "./settings.js";
-import { changesSeatFields } from "./changed-fields.js";
+import { changesSeatFields,commandOnly } from "./changed-fields.js";
 
 interface APDisplay {
   group: PIXI.Container; pulse: PIXI.Graphics; sprite: PIXI.Sprite; label: PIXI.Text;
@@ -18,6 +18,11 @@ export class APPresentation {
   pulsing = new Set<APDisplay>();
   lightSignature = "";
   private labelResolution = 0;
+  private points?:Map<string,Token>;
+  private markers() {
+    if (!this.points) return canvas!.tokens!.placeables;
+    return this.points.values();
+  }
 
   constructor() {
     this.container = null;
@@ -53,7 +58,7 @@ export class APPresentation {
     }
     this.updateLabelResolution();
     const wanted = new Set<string>();
-    for (const token of canvas!.tokens!.placeables) {
+    for (const token of this.markers()) {
       const doc = token.document;
       if (!canvas!.scene!.tokens.has(doc.id!) || !canSeeAP(doc, game.user)) continue;
       wanted.add(doc.id!);
@@ -183,7 +188,7 @@ export class APPresentation {
       const radiusUnits = Number(setting("visionRadius"));
       if (Number.isFinite(radiusUnits) && radiusUnits > 0 && canvas!.scene.grid.distance > 0) {
         const radius = radiusUnits * canvas!.grid!.size / canvas!.scene.grid.distance;
-        for (const token of canvas!.tokens!.placeables) {
+        for (const token of this.markers()) {
           const doc = token.document;
           if (!canvas!.scene.tokens.has(doc.id!) || !apData(doc).discovery?.revealed || !canSeeAP(doc, game.user)) continue;
           const id = `${MODULE_ID}.${doc.id}`;
@@ -223,18 +228,34 @@ export class APPresentation {
   }
 
   registerHooks() {
-    Hooks.on("canvasReady", () => this.queueRefresh());
+    Hooks.on("canvasReady", () => {
+      this.points=new Map(canvas!.tokens!.placeables.filter(token=>isAP(token.document)).map(token=>[token.id!,token]));
+      this.queueRefresh();
+    });
     Hooks.on("canvasPan", () => this.updateLabelResolution());
-    Hooks.on("canvasTearDown", () => this.destroy());
+    Hooks.on("canvasTearDown", () => {this.points=undefined;this.destroy();});
     Hooks.on("initializeLightSources", () => this.initializeLights());
     for (const hook of ["createToken", "updateToken", "deleteToken"] as const) {
-      Hooks.on(hook, (doc: TokenDocument) => { if (isAP(doc) && doc.parent?.id === canvas!.scene?.id) this.queueRefresh(); });
+      Hooks.on(hook, (doc:TokenDocument)=>{
+        if (!doc.id || doc.parent?.id!==canvas?.scene?.id) return;
+        const point=isAP(doc);
+        if (!point && !this.points?.has(doc.id)) return;
+        if (hook==="deleteToken" || !point) this.points?.delete(doc.id);
+        else if (doc.object) this.points?.set(doc.id,doc.object);
+        this.queueRefresh();
+      });
     }
+    Hooks.on("drawToken",token=>{
+      if (token.id && !token.isPreview && this.points && isAP(token.document)) {
+        this.points.set(token.id,token);
+        this.queueRefresh();
+      }
+    });
     Hooks.on("refreshToken", (token: Token) => {
       const entry = this.entries.get(token.id!);
       if (entry) this.layout(entry);
     });
-    Hooks.on("updateUser", () => this.queueRefresh());
+    Hooks.on("updateUser", (_user,changes) => { if (!commandOnly(changes)) this.queueRefresh(); });
     Hooks.on("updateScene", (scene: Scene, changes: object) => {
       if (scene.id === canvas!.scene?.id && changesSeatFields(changes, ["grid", "width", "height", "padding", "tokens", `flags.${MODULE_ID}.unassignedColor`])) this.queueRefresh();
     });

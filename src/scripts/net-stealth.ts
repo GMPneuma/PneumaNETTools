@@ -1,3 +1,4 @@
+import {saveChecked} from "./persistence.js";
 import {netActionContent} from "./net-exchange.js";
 import { physicalScene } from "./access.js";
 import { activeProgram, installedPrograms } from "./native-net.js";
@@ -47,7 +48,7 @@ export function isStealthed(scene:Scene, run:NetRun) {
 
 export async function breakNetStealth(scene:Scene, run:NetRun) {
   const avatar=scene.tokens.get(run.avatarId);
-  if (avatar && isStealthed(scene,run)) await avatar.update({["flags."+MODULE_ID+".-=stealthUserId"]:null});
+  if (avatar && isStealthed(scene,run)) await saveChecked(avatar,{["flags."+MODULE_ID+".-=stealthUserId"]:null});
 }
 
 export async function stealthEntry(scene:Scene,body:TokenDocument,options:NetRollOptions) {

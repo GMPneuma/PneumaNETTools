@@ -1,9 +1,10 @@
+import {activeScenes} from "./run-index.js";
 import { showWelcome } from "./welcome.js";
 import { musicMuted, selectedPlaylist, toggleMusic } from "./network-music.js";
 import { networkFor, networkName } from "./network.js";
 import { accessPointData, linksFor, physicalScene, revealedArchitectures } from "./access.js";
 import { DEFAULT_OBJECTS } from "./architecture-catalog.js";
-import { changesSeatFields } from "./netarch/changed-fields.js";
+import { changesSeatFields,commandOnly } from "./netarch/changed-fields.js";
 import { isAP } from "./netarch/model.js";
 import { shortcutActions, view, type InterfaceAction } from "./interface.js";
 import { linkedPage } from "./journal-pages.js";
@@ -186,7 +187,11 @@ export function registerNetHud() {
   window.addEventListener("resize",close);
   const schedulePanel=registerNetActionHud(button,switcher,close);
   Hooks.once("ready",refresh);
-  for (const hook of ["canvasReady","controlToken","createScene","updateScene","deleteScene"] as const) Hooks.on(hook,refresh);
+  for (const hook of ["canvasReady","controlToken","createScene","deleteScene"] as const) Hooks.on(hook,refresh);
+  Hooks.on("updateScene",(scene,changes)=>{
+    if (scene===canvas?.scene || linksFor(scene)?.meatspaceSceneUuid===canvas?.scene?.uuid ||
+      !changes || changesSeatFields(changes,["flags.pneuma-nettools.links"])) refresh();
+  });
   for (const hook of ["createToken","deleteToken"] as const) Hooks.on(hook,(token:TokenDocument)=>{
     if (token.parent===canvas?.scene && accessPointData(token)?.accessPoint) refresh();
   });
@@ -223,7 +228,7 @@ function registerWelcome() {
 function meatspaceRunner(scene:Scene,selected?:TokenDocument) {
   const user=game.user;
   if (!user) return;
-  const connected=Array.from(game.scenes ?? []).filter(net=>linksFor(net))
+  const connected=Array.from(activeScenes()).filter(net=>linksFor(net))
     .flatMap(net=>runnersFor(net).filter(run=>!run.resident && (user.isGM || run.userId===user.id))
       .map(run=>({scene:net,run})));
   const local=connected.filter(entry=>linksFor(entry.scene)?.meatspaceSceneUuid===scene.uuid);
@@ -316,6 +321,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
   }
 
   function refresh() {
+    if (expanded===false) return detach();
     const current=canvas?.ready ? canvas.scene : undefined;
     const selected=current && game.user?.isGM && canvas?.tokens?.controlled?.length===1 ? canvas.tokens.controlled[0]?.document : undefined;
     const inNet=current && !!linksFor(current);
@@ -517,7 +523,8 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
   Hooks.on("updateToken",token=>{if (token.parent===canvas?.scene || token.parent===sourceScene) schedule();});
   Hooks.on("updateTile",tile=>{if (tile.parent===sourceScene) schedule();});
   for (const hook of ["updateCombat","deleteCombat","updateCombatant","updateActor","updateItem","createItem","deleteItem",
-    "createActiveEffect","updateActiveEffect","deleteActiveEffect","updateUser"] as const) Hooks.on(hook,schedule);
+    "createActiveEffect","updateActiveEffect","deleteActiveEffect"] as const) Hooks.on(hook,schedule);
+  Hooks.on("updateUser",(_user,changes)=>{if(!commandOnly(changes)) schedule();});
   window.addEventListener("resize",schedule);
   Hooks.on("updateWorldTime",schedule);
   return schedule;

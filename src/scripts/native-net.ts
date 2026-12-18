@@ -199,7 +199,9 @@ export async function nativeNetRoll(actor:Actor,action:string,program?:Item,stat
 export async function nativeRezDamage(actor:Actor,program:Item,damage:number) {
   const deck=equippedDeck(actor);
   if (deck?.reduceRezProgram && nativeProgramClass(program)!=="Black ICE") {
+    const expected=Math.max(0,Number(get(program,"system.rez.value"))-damage);
     await deck.reduceRezProgram(program,damage);
+    if (Number(get(program,"system.rez.value"))!==expected) throw Error("Check the program's REZ before closing the damage card.");
     if (Number(get(program,"system.rez.value"))===0) await changeProgram(actor,program,false);
     return;
   }

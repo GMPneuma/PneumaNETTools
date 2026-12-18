@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.3 - 2026-12-18
+
+- Add a missing runner to an active Meatspace encounter and open the player's initiative dialog so they can spend Luck and apply modifiers before Jack In.
+- Use **View Meatspace** for the return action. Let GMs review missing pending cards from the dashboard.
+- Reduce repeated run and chat lookups, coordinate simultaneous GM edits, and improve recovery when saving run state.
+
 ## 0.6.2 - 2026-12-17
 
 - Show the active run's NET Actions, identified Files, Pathfinder link, and controlled nodes in both Meatspace and NetSpace, even when the NET avatar is off-screen.

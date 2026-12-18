@@ -1,6 +1,8 @@
+import {activeScenes,combatScenes} from "./run-index.js";
+import {changesSeatFields} from "./netarch/changed-fields.js";
 import {currentDeck,gear,installedHardware,matchesGear,source,type DeckItem} from "./deck-gear.js";
 import {activeProgram,changeProgram,installedPrograms,nativeProgramClass} from "./native-net.js";
-import {onGMQueue} from "./run-channel.js";
+import {onGMQueue,sceneResources} from "./run-channel.js";
 import {runnersFor,sessionUpdate,type NetRun} from "./run-party.js";
 
 const path="flags.pneuma-nettools.";
@@ -10,8 +12,10 @@ const copies=(item:Item)=>(get(item,"recovery") as Copy[]|undefined) ?? [];
 const backup=(deck:DeckItem)=>installedHardware(deck).find(item=>matchesGear(item,"backup"));
 const isArmor=(item:Item)=>source(item)==="yommG7jwlXzoyf8Z" || /^armor$/i.test(item.name);
 export function runnerContext(actor:Actor) {
-  for(const scene of game.scenes ?? []) for(const run of runnersFor(scene)){
-    const body=game.scenes?.find(s=>s.uuid===run.bodyUuid.split(".Token.")[0])?.tokens.find(token=>token.uuid===run.bodyUuid);
+  for(const scene of activeScenes()) for(const run of runnersFor(scene)){
+    const [,sceneId,,tokenId]=run.bodyUuid.split(".");
+    const physical=game.scenes?.get(sceneId!) ?? game.scenes?.find(s=>s.uuid==="Scene."+sceneId);
+    const body=physical?.tokens.get(tokenId!) ?? physical?.tokens.find(token=>token.uuid===run.bodyUuid);
     if(body?.actor===actor || body?.actor?.uuid===actor.uuid) return {scene,run};
   }
 }
@@ -41,6 +45,7 @@ export async function saveDestroyed(actor:Actor,item:Item) {
   if(flags){delete flags.biTokenId;delete flags.sceneId;}
   const copy:Copy={id:item.id,run:run.id,combat:run.combatId,drive:drive??undefined,phoenix,data};
   await deck.update({[path+"recovery"]:[...copies(deck).filter(c=>c.id!==item.id),copy]});
+  indexDeck(deck,actor);
 }
 
 export async function recover(actor:Actor,deck:DeckItem,end:{combat:string}|{run:string;safe:boolean}){
@@ -72,6 +77,7 @@ export async function recover(actor:Actor,deck:DeckItem,end:{combat:string}|{run
     }catch(error){keep.push(copy);console.error(error);ui.notifications?.warn("NETTools could not finish program recovery.");}
   }
   await deck.update({[path+"recovery"]:keep});
+  indexDeck(deck,actor);
   if(restored.length)await report(actor,"Recovered "+restored.join(", ")+".");
 }
 async function report(actor:Actor,text:string) {
@@ -84,12 +90,54 @@ export async function finishGear(actor:Actor,run:NetRun,safe:boolean){
     await recover(actor,deck,{run:run.id,safe});
 }
 
-async function restoreCombat(combat:Combat) {
-  const actors=new Set<Actor>(game.actors ?? []);
-  for(const row of combat.combatants)if(row.actor)actors.add(row.actor);
-  for(const scene of game.scenes ?? [])for(const token of scene.tokens)if(!token.actorLink && token.actor)actors.add(token.actor);
-  for(const actor of actors)for(const deck of actor.items ?? [])if(String(deck.type)==="cyberdeck" && copies(deck).some(c=>c.combat===combat.id))
-    await recover(actor,deck,{combat:combat.id!});
+// Disconnected runners can still have backups. Rebuild on reload or GM handoff,
+// then maintain only decks with recovery records, including synthetic actors.
+const backups=new Map<string,Map<Item,Actor>>();
+function forgetDeck(deck:Item) {
+  for (const [id,rows] of backups) {
+    rows.delete(deck);
+    if (!rows.size) backups.delete(id);
+  }
+}
+function indexDeck(deck:Item,actor=deck.actor) {
+  if (String(deck.type)!=="cyberdeck" || !actor) return;
+  forgetDeck(deck);
+  for (const copy of copies(deck)) if (copy.combat && copy.drive) {
+    const rows=backups.get(copy.combat) ?? new Map<Item,Actor>();
+    rows.set(deck,actor);
+    backups.set(copy.combat,rows);
+  }
+}
+function indexActor(actor:Actor) {
+  for (const deck of actor.items ?? []) if (String(deck.type)==="cyberdeck" && copies(deck).length) indexDeck(deck,actor);
+}
+function forgetActor(actor:Actor) {
+  for (const rows of backups.values()) for (const [deck,owner] of rows)
+    if (owner===actor || owner.uuid===actor.uuid) forgetDeck(deck);
+}
+let indexed=false;
+function syncBackups() {
+  const active=!!game.user?.isActiveGM;
+  if (indexed===active) return;
+  indexed=active;
+  backups.clear();
+  if (!active) return;
+  for (const actor of game.actors ?? []) indexActor(actor);
+  for (const scene of game.scenes ?? []) for (const token of scene.tokens)
+    if (!token.actorLink && token.actor) indexActor(token.actor);
+}
+function restoreCombat(combat:Combat) {
+  if (!game.user?.isActiveGM || !combat.id) return;
+  const id=combat.id;
+  const rows=backups.get(id);
+  const scenes=Array.from(combatScenes(id));
+  if (!rows?.size && !scenes.length) return;
+  const keys=["Combat."+id,...scenes.flatMap(sceneResources),...Array.from(rows?.values() ?? [],actor=>actor.uuid)];
+  void onGMQueue(async()=>{
+    for (const [deck,actor] of Array.from(backups.get(id) ?? []))
+      if (actor.items.get(deck.id!)===deck && copies(deck).some(copy=>copy.combat===id)) await recover(actor,deck,{combat:id});
+      else forgetDeck(deck);
+  },keys).catch(console.error);
 }
 
 export async function queueArmor(actor:Actor,item:Item){
@@ -101,7 +149,7 @@ export async function queueArmor(actor:Actor,item:Item){
 }
 export async function sequenceArmor(combat:Combat) {
   if(!combat.started || !combat.combatant)return;
-  for(const scene of game.scenes ?? []) {
+  for(const scene of Array.from(combatScenes(combat.id))) {
     const run=runnersFor(scene).find(r=>r.combatId===combat.id && r.combatantId===combat.combatant?.id);
     if(!run?.session||run.exiting)continue;
     const actor=combat.combatant.token?.actor ?? combat.combatant.actor;
@@ -123,22 +171,42 @@ export async function sequenceArmor(combat:Combat) {
 }
 
 export function registerRecovery(){
-  Hooks.on("deleteCombat",combat=>{if(game.user?.isActiveGM)void onGMQueue(()=>restoreCombat(combat)).catch(console.error);});
+  Hooks.once?.("ready",syncBackups);
+  Hooks.on("userConnected",user=>{if(user.isGM) syncBackups();});
+  Hooks.on("createItem",item=>{if(game.user?.isActiveGM) indexDeck(item);});
+  Hooks.on("deleteItem",item=>{if(String(item.type)==="cyberdeck") forgetDeck(item);});
+  Hooks.on("deleteActor",forgetActor);
+  Hooks.on("deleteToken",token=>{if (backups.size && !token.actorLink && token.actor) forgetActor(token.actor);});
+  Hooks.on("createActor",actor=>{if(game.user?.isActiveGM) indexActor(actor);});
+  Hooks.on("createToken",token=>{if(game.user?.isActiveGM && !token.actorLink && token.actor) indexActor(token.actor);});
+  Hooks.on("updateToken",(token,changes)=>{
+    if (!game.user?.isActiveGM || !changesSeatFields(changes,["actorId","actorLink","delta.items"])) return;
+    for (const rows of backups.values()) for (const [deck,owner] of rows) if (owner.token===token) forgetDeck(deck);
+    if (!token.actorLink && token.actor) indexActor(token.actor);
+  });
+  Hooks.on("deleteCombat",restoreCombat);
   Hooks.on("updateCombat",(combat,changes)=>{
     if(!game.user?.isActiveGM || changes.turn===undefined && changes.round===undefined)return;
-    void onGMQueue(()=>combat.started ? sequenceArmor(combat) : restoreCombat(combat)).catch(console.error);
+    if (!combat.started) return restoreCombat(combat);
+    const scenes=Array.from(combatScenes(combat.id));
+    if (!scenes.length) return;
+    const row=combat.combatant?.id,round=combat.round;
+    void onGMQueue(async()=>{
+      if (combat.round===round && combat.combatant?.id===row) await sequenceArmor(combat);
+    },["Combat."+combat.id,...scenes.flatMap(sceneResources)]).catch(console.error);
   });
   Hooks.on("updateItem",(item,changes)=>{
     if(!game.user?.isActiveGM)return;
+    if(changesSeatFields(changes,[path+"recovery"])) indexDeck(item);
     if(String(item.type)==="cyberdeck" && copies(item).length && foundry.utils.getProperty(changes,"system.installedItems.list")!==undefined){
       void onGMQueue(async()=>{
         const drives=installedHardware(item).map(i=>i.id);
         const saved=copies(item);
         const kept=saved.map(c=>c.drive&&!drives.includes(c.drive)?{...c,drive:undefined}:c).filter(c=>c.phoenix||c.drive);
         if(saved.some((c,i)=>c.drive!==kept[i]?.drive))await item.update({[path+"recovery"]:kept});
-      }).catch(console.error);
+      },[item.actor?.uuid ?? item.uuid]).catch(console.error);
     }
     if(item.actor && isArmor(item) && foundry.utils.getProperty(changes,"system.isRezzed")===false)
-      void onGMQueue(()=>queueArmor(item.actor!,item)).catch(console.error);
+      void onGMQueue(()=>queueArmor(item.actor!,item),[item.actor!.uuid]).catch(console.error);
   });
 }

@@ -1,3 +1,4 @@
+import {forward,remoteGM,saveSetting,serialize} from "../gm-edits.js";
 import {assertStoredChanges} from "./persistence.js";
 import type {Audience, Discovery, Pulse, APChanges, APDetails} from "./data.js";
 import { activeGM } from "./templates.js";
@@ -76,7 +77,43 @@ async function updateGroups(documents: TokenDocument[], changes: (doc: TokenDocu
   }
 }
 
-export async function revealAPs(documents: TokenDocument[], { runner = null, audience = "all", pulseAudience = "all", pulse = setting("autoPulse") }: {runner?: TokenDocument | null; audience?: string; pulseAudience?: string; pulse?: boolean} = {}) {
+type RevealOptions={runner?:TokenDocument|null;audience?:string;pulseAudience?:string;pulse?:boolean};
+export type APOperation={action:"reveal"|"hide"|"pulse"|"stop"|"controls";runner?:string;changes?:APChanges;
+  options?:Omit<RevealOptions,"runner">};
+
+async function editPoints(documents:TokenDocument[],operation:APOperation,runner?:TokenDocument|null) {
+  const docs=checkedDocuments(documents);
+  const keys=docs.map(doc=>doc.uuid);
+  if (remoteGM()) {
+    await forward({kind:"points",documents:keys,operation:{...operation,runner:runner?.uuid}});
+    return docs.length;
+  }
+  return serialize(keys,async()=>{
+    const current=checkedDocuments(docs.map(doc=>doc.parent!.tokens.get(doc.id!)!));
+    switch(operation.action) {
+      case "reveal": return reveal(current,{...operation.options,runner});
+      case "hide": return hide(current);
+      case "stop": return stop(current);
+      case "pulse": return pulsePoints(current,{...operation.options,runner});
+      case "controls": return controls(current,operation.changes!,{runner});
+      default: throw Error("Unknown AP action.");
+    }
+  });
+}
+export async function applyRemoteAP(uuids:string[],op:APOperation) {
+  const docs=await Promise.all(uuids.map(uuid=>fromUuid(uuid)));
+  const runner=op.runner ? await fromUuid(op.runner) : null;
+  if (!docs.every(doc=>doc instanceof TokenDocument) || op.runner && !(runner instanceof TokenDocument)) throw Error("AP or runner unavailable.");
+  await editPoints(docs,op,runner as TokenDocument|null);
+}
+export const revealAPs=(docs:TokenDocument[],{runner,...options}:RevealOptions={})=>editPoints(docs,{action:"reveal",options},runner);
+export const pulseAPs=(docs:TokenDocument[],{runner,...options}:Pick<RevealOptions,"runner"|"audience">={})=>editPoints(docs,{action:"pulse",options},runner);
+export const hideAPs=(docs:TokenDocument[])=>editPoints(docs,{action:"hide"});
+export const stopPulses=(docs:TokenDocument[])=>editPoints(docs,{action:"stop"});
+export const applyAPControls=(docs:TokenDocument[],changes:APChanges,{runner}:Pick<RevealOptions,"runner">={})=>
+  editPoints(docs,{action:"controls",changes:{...changes}},runner);
+
+async function reveal(documents: TokenDocument[], { runner = null, audience = "all", pulseAudience = "all", pulse = setting("autoPulse") }: {runner?: TokenDocument | null; audience?: string; pulseAudience?: string; pulse?: boolean} = {}) {
   const docs = checkedDocuments(documents);
   const recipients = audienceFor(audience, runner);
   const pulseRecipients = pulse ? audienceFor(pulseAudience, runner) : null;
@@ -87,13 +124,13 @@ export async function revealAPs(documents: TokenDocument[], { runner = null, aud
   return docs.length;
 }
 
-export async function hideAPs(documents: TokenDocument[]) {
+async function hide(documents: TokenDocument[]) {
   const docs = checkedDocuments(documents);
   await updateGroups(docs, () => ({ [`flags.${MODULE_ID}.discovery`]: blankDiscovery(), [`flags.${MODULE_ID}.pulse`]: null }));
   return docs.length;
 }
 
-export async function pulseAPs(documents: TokenDocument[], { runner = null, audience = "all" }: {runner?: TokenDocument | null; audience?: string} = {}) {
+async function pulsePoints(documents: TokenDocument[], { runner = null, audience = "all" }: {runner?: TokenDocument | null; audience?: string} = {}) {
   const docs = checkedDocuments(documents).filter((doc) => apData(doc).discovery?.revealed);
   if (!docs.length) throw new Error("Reveal an access point before pulsing it.");
   const recipients = audienceFor(audience, runner);
@@ -101,7 +138,7 @@ export async function pulseAPs(documents: TokenDocument[], { runner = null, audi
   return docs.length;
 }
 
-export async function stopPulses(documents: TokenDocument[]) {
+async function stop(documents: TokenDocument[]) {
   const docs = checkedDocuments(documents);
   await updateGroups(docs, () => ({ [`flags.${MODULE_ID}.pulse`]: null }));
   return docs.length;
@@ -123,13 +160,11 @@ export async function saveAP(doc: TokenDocument, { name, type, netarch, color }:
   await doc.update(structuredClone(updates));
   assertStoredChanges(doc, updates);
   if (netarch) {
-    const entries = (setting("netarchColors")?.entries ?? []).filter((entry) => entry.uuid !== netarch);
-    entries.push({ uuid: netarch, color });
-    await game.settings!.set(MODULE_ID, "netarchColors", { entries });
+    await saveSetting("netarchColors",{entries:[{uuid:netarch,color}]},undefined,netarch);
   }
 }
 
-export async function applyAPControls(documents: TokenDocument[], changes: APChanges, { runner = null }: {runner?: TokenDocument | null} = {}) {
+async function controls(documents: TokenDocument[], changes: APChanges, { runner = null }: {runner?: TokenDocument | null} = {}) {
   const docs = checkedDocuments(documents);
   const { reveal, pulse, showName } = changes;
   if (showName !== undefined && typeof showName !== "boolean") throw new Error("Invalid AP name option.");
@@ -165,14 +200,15 @@ export async function updateActivePulseSpeed(seconds: number) {
   const now = serverNow();
   const docs = Array.from(game.scenes!).flatMap((scene) => scene.tokens.contents)
     .filter((doc) => isAP(doc) && apData(doc).discovery?.revealed && pulseProgress(apData(doc).pulse, now) !== null);
-  await updateGroups(docs, (doc) => {
+  await serialize(docs.map(doc=>doc.uuid),()=>updateGroups(docs.filter(doc=>
+    doc.parent?.tokens.get(doc.id!)===doc && pulseProgress(apData(doc).pulse,serverNow())!==null),doc=>{
     const pulse = apData(doc).pulse!;
     const completed = (now - pulse.started) / pulse.duration;
     return {
       [`flags.${MODULE_ID}.pulse.duration`]: duration,
       [`flags.${MODULE_ID}.pulse.started`]: now - completed * duration,
     };
-  });
+  }));
 }
 async function privateDiscovery(doc: TokenDocument, runner: TokenDocument | null, recipients: Audience | null) {
   if (!runner) throw new Error("Choose a Netrunner token.");
@@ -184,7 +220,8 @@ async function privateDiscovery(doc: TokenDocument, runner: TokenDocument | null
   const runnerUsers = discoveryRunnerUsers(old);
   for (const uuid of old.runners ?? []) {
     if (runnerUsers.has(uuid)) continue;
-    const token = Array.from(game.scenes!).flatMap((scene) => scene.tokens.contents).find((token) => token.uuid === uuid) ?? await fromUuid(uuid) as TokenDocument | null;
+    const [,sceneId,,tokenId]=uuid.split(".");
+    const token = sceneId && tokenId && game.scenes?.get(sceneId)?.tokens.get(tokenId) || await fromUuid(uuid) as TokenDocument | null;
     runnerUsers.set(uuid, token?.actor ? game.users!.filter((user) => !user.isGM && token.actor!.testUserPermission(user, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER)).map((user) => user.id) : []);
   }
   if (recipients) {

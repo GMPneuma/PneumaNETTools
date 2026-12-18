@@ -1,3 +1,4 @@
+import {saveChecked} from "./persistence.js";
 import {exchangeContent, type NetExchange} from "./net-exchange.js";
 import {describeNetDamage, showNetDice, type NetDamageRoll, type NetRoll} from "./net-roll.js";
 import {MODULE_ID} from "./run-channel.js";
@@ -41,7 +42,7 @@ export async function offerDamage(exchange:NetExchange,defense:NetRoll,specs:Dam
   const message=game.messages?.get(exchange.messageId);
   if (!message) throw Error("The NET attack card is unavailable.");
   const damage:PendingDamage={exchange,defense,specs,attackerId,targetName,...(shieldName ? {shieldName} : {}),status:specs.length ? "waiting" : "rolled",...(targetProgram ? {targetProgram} : {})};
-  await message.update({[path]:damage,content:content(damage)});
+  await saveChecked(message,{[path]:damage,content:content(damage)});
   revealNetContest(message,exchange,defense);
 }
 
@@ -63,10 +64,10 @@ export async function rollCardDamage(message:ChatMessage,damage:PendingDamage,us
     rolls.push(await describeNetDamage(roll,roll.formula || formula,spec.label,spec.reduction,spec.multiplier));
   }
   const rolled:PendingDamage={...damage,rolls,status:"rolled"};
-  await message.update({[path]:rolled,content:content(rolled)});
+  await saveChecked(message,{[path]:rolled,content:content(rolled)});
   showNetDice(dice,user,message);
 }
 
 export async function markDamageApplying(message:ChatMessage) {
-  await message.update({[path+".status"]:"applying"});
+  await saveChecked(message,{[path+".status"]:"applying"});
 }

@@ -17,6 +17,9 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
       const path = new URL(route.request().url()).pathname;
       const scripts = {
         "/interface.js": compiled,
+        "/jack-initiative.js": await readFile(new URL("../dist/scripts/jack-initiative.js",import.meta.url),"utf8"),
+        "/run-channel.js": await readFile(new URL("../dist/scripts/run-channel.js",import.meta.url),"utf8"),
+        "/persistence.js": await readFile(new URL("../dist/scripts/persistence.js",import.meta.url),"utf8"),
         "/network.js": await readFile(new URL("../dist/scripts/network.js",import.meta.url),"utf8"),
         "/deck-actions.js":"export const smithyOptions=()=>[];",
         "/native-net.js": await readFile(new URL("../dist/scripts/native-net.js",import.meta.url),"utf8"),
@@ -30,7 +33,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
         "/run.js": [
           "export const setJackInAllowed=async(s,v)=>{s.closed=!v; emitHook('updateScene',s,{'flags.pneuma-nettools.allowJackIn':v});}; export const suggestedNetArchName=s=>s.name+'-NetArch(1)'; export const createNetArch = async (s,name) => { game.items.push(Object.assign(new Item(),{name,uuid:'Item.new',type:'netarch'})); game.scenes.push({...net,id:name,uuid:'Scene.'+name,name,public:false,links:{architectureUuid:'Item.new',meatspaceSceneUuid:s.uuid}}); };",
           "export const linkArchitectureHere = async (s,item)=>{net.links={architectureUuid:item.uuid,meatspaceSceneUuid:s.uuid}; calls.push('link');}; export const setAccessPointRequired=async(s,required)=>{s.requireAP=required; emitHook('updateScene',s,{'flags.pneuma-nettools.requireAccessPoint':required});};",
-          "export const linksFor = s => s.links, runFor = s => s.run, runnersFor = s => s.run ? [s.run,...(s.others??[])] : [], visibleToPlayers = s=>!!s.public, setPlayerVisibility=async(s,v)=>{s.public=v;};",
+          "export const missingCards=()=>[], linksFor = s => s.links, runFor = s => s.run, runnersFor = s => s.run ? [s.run,...(s.others??[])] : [], visibleToPlayers = s=>!!s.public, setPlayerVisibility=async(s,v)=>{s.public=v;};",
           "export const availableAccessPoints = (b,u) => b===body && u===runner && reachable ? [{accessPoint:ap,netScene:net}] : [];",
           "export const jackOutReason = () => window.jackOutBlocked ? 'Wait for a turn with an available NET Action.' : ''; export const remainingActions = () => 2, netActionLabel=()=>\x27NET Actions · 2/3 remaining\x27, grantNetActions=async()=>{};",
           "export const deleteNetArch = async (s,uuid) => { if(s.links.architectureUuid!==uuid) throw Error(\x27Wrong architecture\x27); game.scenes.splice(game.scenes.indexOf(s),1); game.items.splice(game.items.findIndex(i=>i.uuid===uuid),1); emitHook(\x27deleteScene\x27,s); };",
@@ -72,7 +75,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
       window.net=scene("Host");
       window.body={id:"body",uuid:"Scene.Lobby.Token.body",parent:meat,actorId:"a",actorLink:true,
         actor:{testUserPermission:u=>u===runner || u.isGM},object:{isOwner:true,isVisible:true,control(){calls.push("select:body");}}};
-      window.ap={id:"ap",name:"Terminal"};
+      window.ap={id:"ap",name:"Terminal",parent:meat};
       meat.tokens.push(body,ap);
       net.tokens.push({id:"avatar",name:"Spider",object:{isOwner:true,isVisible:true,control(){calls.push("select:avatar");}}});
       window.Item=class {}; const arch=Object.assign(new Item(),{name:"Office",img:"/office.webp",uuid:"Item.arch",type:"netarch"});
@@ -270,7 +273,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
       const [,available]=runnerInterface(body);
       return [unavailable.label,unavailable.reason,available.reason];
     }),["Jack In to Host","No known Access Point in range.",undefined]);
-    await page.evaluate(()=>{blockedSight=true;emitHook("updateWall",{});});
+    await page.evaluate(()=>{blockedSight=true;emitHook("updateWall",{parent:meat});});
     assert.equal(await rowButton("No Line of Sight").isDisabled(),true);
     assert.equal(await rowButton("Jack In").count(),0);
     assert.equal(await page.evaluate(async()=>(await import("/interface.js")).runnerInterface(body)[1].reason),"No Line of Sight");
@@ -295,7 +298,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
     await page.evaluate(()=>{discovered=false;emitHook("updateToken",ap);});
     assert.equal(await page.getByRole("button",{name:"Jack Out",exact:true}).isEnabled(),true);
     await page.evaluate(()=>{discovered=true;emitHook("updateToken",ap);});
-    await click("View Body"); await rowButton("View Runner").click();
+    await click("View Meatspace"); await rowButton("View Runner").click();
     assert.equal(await page.evaluate(()=>calls.filter(c=>c==="join").length),3);
 
     await page.evaluate(()=>{game.user=solo;canvas.scene=meat;emitHook("canvasReady");});
@@ -474,7 +477,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
         "/scripts/access.js": (await readFile(new URL("../dist/scripts/access.js",import.meta.url),"utf8"))
           .replace("export function accessPointOptions(body, user)", "function actualAccessPointOptions(body, user)")
           + "\nexport const accessPointOptions=b=>b===window.bodyToken||b===window.secondNPC?[{accessPoint:apToken,netScene:linkedNet,blockedSight:!!window.apBlocked,outOfRange:!!window.apOutOfRange}]:[];",
-        "/scripts/run.js":"export const demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, getRunActionReadout=(_scene,member)=>game.user.isGM||game.user.id===member.userId?window.actionReadout:undefined, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
+        "/scripts/run.js":"export const missingCards=()=>[], demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, getRunActionReadout=(_scene,member)=>game.user.isGM||game.user.id===member.userId?window.actionReadout:undefined, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
         "/scripts/net-session.js":"export const enteredNetFloors=()=>new Set(), revealedNetFloors=()=>new Set(['room']), avatarRoom=()=>room, tokenRoom=(_scene,_token,position)=>_token.floor??(window.dragFloor&&position?.x>=100?dragFloor:room), adjacentRooms=()=>window.nextFloor?[nextFloor]:[], mapFor=s=>s.layout??(s!==window.meat), tokenObject=token=>token.marker, rootObject=token=>token.root, installedPrograms=()=>window.testPrograms??[], programProfile=(item,defs)=>defs.find(def=>def.id===item.id), activityActionCost=(_id,item)=>item.id==='worm' ? 3 : 1, controlDeviceUuid=async(_scene,claim)=>claim.deviceUuid;",
         "/scripts/deck-actions.js":"export const smithyOptions=()=>[];",
         "/scripts/net-catalog.js":"export const openNetCatalog=async()=>{};",

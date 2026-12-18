@@ -1,3 +1,4 @@
+import {saveSetting} from "./gm-edits.js";
 import {gearCatalog,gearSettings,type GearTab} from "./deck-gear.js";
 
 export function gearPanel(tab:GearTab,changed:()=>void){
@@ -70,7 +71,7 @@ export function gearPanel(tab:GearTab,changed:()=>void){
     }
     return true;
   },async save(){
-    await game.settings!.set("pneuma-nettools","deckOptions",{...gearSettings(),...draft});
+    await saveSetting("deckOptions",draft,original);
     original=snapshot();saved=JSON.stringify(draft);
   }};
 }

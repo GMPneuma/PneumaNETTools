@@ -1,3 +1,4 @@
+import {saveSetting} from "../gm-edits.js";
 import {SceneWindow} from "./scene-window.js";
 import type {APType} from "./data.js";
 import { MODULE_ID, iconPath } from "./constants.js";
@@ -5,6 +6,7 @@ import { accessPointTypes, validateTypes } from "./types.js";
 import { ensureTemplates } from "./templates.js";
 
 export class APTypeManager extends SceneWindow {
+  private revision=JSON.stringify(game.settings!.get(MODULE_ID,"apTypes"));
   types: APType[];
 
   constructor() { super(); this.types = accessPointTypes({ includeDisabled: true }); }
@@ -48,7 +50,8 @@ export class APTypeManager extends SceneWindow {
     try {
       this.capture(this.element);
       const entries = validateTypes(this.types);
-      await game.settings!.set(MODULE_ID, "apTypes", { entries });
+      await saveSetting("apTypes",{entries},this.revision);
+      this.revision=JSON.stringify({entries});
       await ensureTemplates();
     } catch (error) { ui.notifications?.error((error instanceof Error ? error.message : String(error))); throw error; }
   }

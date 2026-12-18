@@ -1,3 +1,4 @@
+import {saveSetting} from "./gm-edits.js";
 import { stockMechanics, type Mechanics } from "./reference-mechanics.js";
 import { mechanicsEditor } from "./reference-mechanics-ui.js";
 
@@ -232,7 +233,7 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   }
   async function save() {
     const values=entries.map(e=>({...e,name:e.name.trim(),description:e.description.trim(),effect:e.effect?.trim()}));
-    await settings.set("pneuma-nettools",key,values);
+    await saveSetting(key,values,original);
     original=JSON.stringify(values);
     savedEntries=JSON.stringify(entries);
   }

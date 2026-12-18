@@ -1,8 +1,9 @@
 import { networkFor, networkName } from "./network.js";
+import {registerJackInitiative} from "./jack-initiative.js";
 import {smithyOptions} from "./deck-actions.js";
 import { accessPointData, accessPointOptions, ALLOW_STEALTH_NETRUNNING, AP_OUT_OF_RANGE, architectureDiscovered, entryOptions, entryAllowed, eligibleBody, entryBlockReason, NO_AP_SIGHT, requiresAccessPoint, stealthNetrunningAllowed } from "./access.js";
 
-import { clearLinks, createNetArch, deleteNetArch, endRunnerConnection, jackOutReason, linkArchitectureHere, linksFor, netActionLabel, runnersFor, runCommand, runFor, suggestedNetArchName, setAccessPointRequired, setJackInAllowed, setPlayerVisibility, visibleToPlayers } from "./run.js";
+import { missingCards, clearLinks, createNetArch, deleteNetArch, endRunnerConnection, jackOutReason, linkArchitectureHere, linksFor, netActionLabel, runnersFor, runCommand, runFor, suggestedNetArchName, setAccessPointRequired, setJackInAllowed, setPlayerVisibility, visibleToPlayers } from "./run.js";
 import { confirmAction } from "./confirmation.js";
 import { openNetCatalog } from "./net-catalog.js";
 import { rollInterfaceAbility } from "./native-net.js";
@@ -31,8 +32,14 @@ function report(error: unknown) {
   ui.notifications?.error(error instanceof Error ? error.message : String(error));
 }
 
+let scheduled=false;
 function refreshPanel() {
-  if (dashboard?.rendered) void dashboard.render().catch(report);
+  if (scheduled || !dashboard?.rendered) return;
+  scheduled=true;
+  queueMicrotask(()=>{
+    scheduled=false;
+    if (dashboard?.rendered) void dashboard.render().catch(report);
+  });
 }
 
 async function doAction(task: () => Promise<unknown>) {
@@ -412,7 +419,7 @@ function showRun(parent: HTMLElement, net: Scene, here: Scene, user: User) {
     exit.title=reason;
     button(parent,"Unsafe Jack Out"+suffix,()=>runCommand(net,"unsafeOut",undefined,undefined,undefined,member.id));
     if (multiple) button(parent,"View Runner"+suffix,()=>view(net,member.avatarId));
-    if (here.uuid !== linksFor(net)?.meatspaceSceneUuid) button(parent, "View Body"+suffix, () => {
+    if (here.uuid !== linksFor(net)?.meatspaceSceneUuid) button(parent, "View Meatspace"+suffix, () => {
       const meatspace = findMeatspace(net);
       return view(meatspace, meatspace.tokens.find(token => token.uuid === member.bodyUuid)?.id ?? undefined);
     });
@@ -435,6 +442,12 @@ function isMeatspaceScene(scene: Scene) {
 
 class RunPanel extends foundry.applications.api.ApplicationV2 {
   private selectedMeatspace?: string;
+  includesScene(scene:Scene|null|undefined) {
+    if (!scene) return false;
+    const here=canvas?.scene ?? game.scenes?.viewed;
+    const host=this.selectedMeatspace ?? (here && (linksFor(here)?.meatspaceSceneUuid ?? here.uuid));
+    return !!host && (scene.uuid===host || linksFor(scene)?.meatspaceSceneUuid===host);
+  }
   private admissionControls = new Map<Scene, (() => void)[]>();
 
   syncAdmission(scene: Scene) {
@@ -512,6 +525,11 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
         rows.append(row);
         if (user.isGM) {
           actions.classList.add("pnt-netarch-gm-actions");
+          for (const card of missingCards(net)) button(actions,"Review missing card · "+card.label,async()=>{
+            if (await confirmAction("Dismiss missing NET card?",
+              "<p>Check HP, REZ and applied effects first. This clears the pending step without applying damage or refunding actions. An unsafe exit will continue.</p>","Dismiss card"))
+              await card.dismiss();
+          });
           const toggles = [
             admissionToggle("Allow Jack In",()=>entryAllowed(net),value=>setJackInAllowed(net,value)),
             admissionToggle("Require AP",()=>requiresAccessPoint(net),value=>setAccessPointRequired(net,value)),
@@ -604,6 +622,11 @@ class NetCatalogMenu extends foundry.applications.api.ApplicationV2 {
 }
 
 export function registerInterface() {
+  registerJackInitiative(async command=>{
+    const net=game.scenes?.get(command.sceneId);
+    const runner=net && runnersFor(net).find(member=>member.bodyUuid===command.bodyUuid);
+    if (net && runner) await view(net,runner.avatarId);
+  });
   game.settings!.register(moduleId, ALLOW_STEALTH_NETRUNNING, {
     name: "Allow Stealth Netrunning", hint: "Offer Jack In (Stealth) for two NET Actions. The runner must beat every Watcher's Interface roll to enter undetected.",
     scope: "world", config: true, type: Boolean, default: true, onChange: refreshPanel,
@@ -628,7 +651,21 @@ export function registerInterface() {
     if (game.user?.isGM && changesAdmissionOnly(changes)) dashboard?.syncAdmission(scene);
     else refreshPanel();
   });
-  for (const hook of ["canvasReady", "controlToken", "updateCombat", "updateCombatant", "deleteCombat", "createToken", "updateToken", "deleteToken", "createScene", "deleteScene", "updateItem", "deleteItem", "updateWall", "createWall", "deleteWall"] as const) {
-    Hooks.on(hook, refreshPanel);
-  }
+  Hooks.on("deleteChatMessage",message=>{
+    if (dashboard?.rendered && game.user?.isGM && foundry.utils.getProperty(message,"flags."+moduleId)) refreshPanel();
+  });
+  for (const hook of ["canvasReady","controlToken","createScene","deleteScene"] as const) Hooks.on(hook,refreshPanel);
+  for (const hook of ["createToken","updateToken","deleteToken","updateWall","createWall","deleteWall"] as const)
+    Hooks.on(hook,(doc:TokenDocument|WallDocument)=>{if (dashboard?.rendered && dashboard.includesScene(doc.parent)) refreshPanel();});
+  for (const hook of ["createItem","updateItem","deleteItem"] as const)
+    Hooks.on(hook,(item:Item)=>{
+      if (!dashboard?.rendered) return;
+      if (["netarch","cyberdeck","role","itemUpgrade","gear","cyberware"].includes(String(item.type))) refreshPanel();
+    });
+  const combatChanged=(combat:Combat|null)=>{
+    if (dashboard?.rendered && (!combat?.scene || dashboard.includesScene(combat.scene))) refreshPanel();
+  };
+  Hooks.on("updateCombat",combatChanged);
+  Hooks.on("deleteCombat",combatChanged);
+  Hooks.on("updateCombatant",row=>combatChanged(row.parent));
 }

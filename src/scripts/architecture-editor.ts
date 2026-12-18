@@ -1084,7 +1084,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     const rosters=node("div","pnt-rosters");
     if (game.user?.isGM) rosters.append(this.ownerRoster());
     rosters.append(this.demonRoster(catalog));
-    addTab("Defenders",rosters);
+    addTab("Defenders / Watchers",rosters);
 
     const scene=this.sceneControls();
     const config=node("div","pnt-editor-config");

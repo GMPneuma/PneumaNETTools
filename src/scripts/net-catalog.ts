@@ -73,6 +73,7 @@ class NetCatalog extends foundry.applications.api.ApplicationV2 {
     if (this.saving) return;
     const edits=[...this.panels].filter(([,panel])=>panel.dirty());
     let current=this.active;
+    const saved:string[]=[];
     try {
       if (!game.user?.isGM) throw Error("Only a GM can edit the NET Catalog.");
       for (const [key,panel] of edits) {
@@ -88,12 +89,14 @@ class NetCatalog extends foundry.applications.api.ApplicationV2 {
       for (const [key,panel] of edits) {
         current=key;
         await panel.save();
+        saved.push(titles[key]);
         if (key==="objects") for (const refresh of this.refreshed) refresh();
       }
     } catch(error) {
       this.saving=this.shell.inert=false;
       this.select(current);
-      ui.notifications?.error(error instanceof Error ? error.message : String(error));
+      const reason=error instanceof Error ? error.message : String(error);
+      ui.notifications?.error(saved.length ? "Saved "+saved.join(", ")+". Could not save "+titles[current]+". "+reason : reason);
       return;
     }
     this.saving=false;

@@ -386,12 +386,13 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
   const target=self ? undefined : token.id ?? undefined;
   const combatToken=target && !marker ? token : undefined;
   const tag=marker?.kind ?? "";
-  const objectKind=objectCatalog().find(entry=>entry.id===tag)?.template ?? tag;
+  const objectKind=tag ? objectCatalog(false).find(entry=>entry.id===tag)?.template ?? tag : tag;
   const defs=netDefinitions("netActions");
+  let programs:ReturnType<typeof netDefinitions>|undefined;
   const add=(id:string,icon:string,target?:string, program?:Item,label?:string,targetProgram?:string,reason?:string)=>{
     const definition=defs.find(entry=>entry.id===id);
     if (!definition?.mechanics) return;
-    const cost=id==="virus" ? 1 : id==="activate-program" ? activityActionCost(id,program) : definition.mechanics.actionCost;
+    const cost=id==="virus" ? 1 : id==="activate-program" ? activityActionCost(id,program,programs) : definition.mechanics.actionCost;
     actions.push({label:label ?? definition.name,icon,action:()=>runActivity(scene,{id,target,program:program?.id ?? undefined,...(targetProgram ? {targetProgram} : {})},run.id),
       disabled:cost!==undefined && budget<cost,reason,
       category:!target && (id==="activate-program" || id==="deactivate-program") ? "programs" : "net"});
@@ -432,7 +433,7 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
   }
   if (self || onSameFloor) {
     const actor=runnerBody(scene,run,physical)?.actor;
-    const programs=netDefinitions("programs");
+    programs=netDefinitions("programs");
     for (const item of installedPrograms(actor)) {
       const profile=programProfile(item,programs);
       const native=nativeProgramClass(item);
@@ -464,7 +465,7 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
     }
   }
   if (self && !run.resident) {
-    actions.push({label:"View Body",icon:"fa-person",category:"movement",disabled:!physical,action:async()=>physical?.view()});
+    actions.push({label:"View Meatspace",icon:"fa-person",category:"movement",disabled:!physical,action:async()=>physical?.view()});
     if (run.userId===user.id) actions.push(
       {label:"Jack Out",icon:"fa-right-from-bracket",category:"movement",reason:jackOutReason(scene,run.id),action:()=>runCommand(scene,"out",undefined,undefined,undefined,run.id)},
       {label:"Unsafe Jack Out",icon:"fa-triangle-exclamation",category:"movement",action:()=>runCommand(scene,"unsafeOut",undefined,undefined,undefined,run.id)},
@@ -627,8 +628,8 @@ export function registerNetContext() {
     const {x,y}=canvas.canvasCoordinatesFromClient({x:event.clientX,y:event.clientY});
     const hits=scene.tokens.filter(doc=>{
       const token=doc.object;
-      return !!token && (token.isVisible ?? token.visible) &&
-        x>=token.x && y>=token.y && x<token.x+token.w && y<token.y+token.h;
+      return !!token && x>=token.x && y>=token.y && x<token.x+token.w && y<token.y+token.h &&
+        (token.isVisible ?? token.visible);
     });
     if (claimsTokenHud(scene)) {
       event.preventDefault();

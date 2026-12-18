@@ -1,3 +1,4 @@
+import {saveChecked} from "./persistence.js";
 import { networkName } from "./network.js";
 import {brainMultiplier,gear} from "./deck-gear.js";
 import {offerDamage, type PendingDamage} from "./net-damage.js";
@@ -8,7 +9,7 @@ import { finishExchange, netActionContent, openExchange, type NetExchange } from
 import { passwordInfo } from "./obstacle.js";
 import { linksFor, meatspaceCombat, physicalScene } from "./access.js";
 import { builtLayout, readArchitecture } from "./architecture-model.js";
-import { objectCatalog } from "./architecture-catalog.js";
+import { objectCatalog,passwordKinds } from "./architecture-catalog.js";
 import { netDefinitions } from "./reference-settings.js";
 import { stockMechanics, type Mechanics, type Outcome, type targets } from "./reference-mechanics.js";
 import type { Command } from "./run-channel.js";
@@ -43,7 +44,7 @@ export interface SessionState {
   status?:string;
   cloak?:number;
   scoutedFloors?:string[];
-  pendingScouts?:{key:string;originId:string;raw:string[]}[];
+  pendingScouts?:{key:string;messageId?:string;originId:string;raw:string[]}[];
   exchange?:NetExchange | null;
 }
 const freshState = ():SessionState => ({
@@ -54,8 +55,40 @@ export function mapFor(scene:Scene) {
   return get(scene,scope+"runMap") as RunMap | undefined;
 }
 
+// Long architectures are laid out horizontally. Keep candidates in original
+// floor order and let Foundry test exact shapes and elevation for each match.
+const columns=new WeakMap<Scene,{rooms:Room[];width:number;cells:Map<number,Room[]>|null}>();
+export function invalidateRooms(scene:Scene) { columns.delete(scene); }
+
+function roomsAtX(scene:Scene,rooms:Room[],x:number) {
+  if (rooms.length<8) return rooms;
+  let index=columns.get(scene);
+  if (index?.rooms!==rooms) {
+    const width=Math.max(1,scene.grid.size*8);
+    if (!Number.isFinite(width)) return rooms;
+    const cells=new Map<number,Room[]>();
+    index={rooms,width,cells};
+    columns.set(scene,index);
+    for (const room of rooms) {
+      const bounds=roomBounds(scene,room);
+      // Legacy or unusually wide regions use the original exact search.
+      if (!bounds || !Number.isSafeInteger(Math.floor(bounds[0]/width)) || !Number.isSafeInteger(Math.floor(bounds[2]/width)) || bounds[2]-bounds[0]>64*width) {
+        index.cells=null;
+        break;
+      }
+      for (let n=Math.floor(bounds[0]/width);n<=Math.floor(bounds[2]/width);n++) {
+        const group=cells.get(n) ?? [];
+        group.push(room);
+        cells.set(n,group);
+      }
+    }
+  }
+  return index.cells ? index.cells.get(Math.floor(x/index.width)) ?? [] : rooms;
+}
+
 export function roomAt(scene:Scene,x:number,y:number,elevation=0) {
-  return mapFor(scene)?.rooms.find(room=>{
+  const rooms=mapFor(scene)?.rooms;
+  return rooms && roomsAtX(scene,rooms,x).find(room=>{
     if (room.regionId) return scene.regions.get(room.regionId)?.testPoint({x,y,elevation});
     if (!room.bounds) return false;
     const [left,top,right,bottom] = room.bounds;
@@ -173,7 +206,7 @@ export function netObjectOnRevealedFloor(scene: Scene, token: TokenDocument, rev
 }
 
 function passwordsByFloor(scene:Scene,unlocked:string[]) {
-  const kinds=new Set(objectCatalog().filter(entry=>(entry.template ?? entry.id)==="password").map(entry=>entry.id));
+  const kinds=passwordKinds();
   const opened=new Set(unlocked);
   const passwords=new Map<string,ReturnType<typeof netFloorObjects>>();
   for (const object of netFloorObjects(scene,(marker,id)=>kinds.has(marker.kind) && !opened.has(id))) {
@@ -222,7 +255,7 @@ export async function revealPathfinder(scene:Scene,run:NetRun,command:Command) {
   const floors=levels===undefined ? pending.raw : pathfinderFloors(scene,origin,state,Infinity,await objectsFor(scene),levels);
   state.pendingScouts=state.pendingScouts!.filter(row=>row.key!==card.key);
   state.scoutedFloors=Array.from(new Set([...(state.scoutedFloors ?? []),...floors]));
-  await scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,run.netOwner ? [] : floors)});
+  await saveChecked(scene,{...sessionUpdate(scene,run,state),...netRevealUpdate(scene,run.netOwner ? [] : floors)});
   await message.update({[scope+"pathfinder.resolved"]:floors.length});
 }
 
@@ -308,10 +341,10 @@ export function programProfile(program:Item, definitions=netDefinitions("program
   return definitions.find(entry=>entry.name.toLowerCase()===name || entry.id===slug(name));
 }
 
-function profileFor(activity:Activity,program?:Item) {
+function profileFor(activity:Activity,program?:Item,definitions?:ReturnType<typeof netDefinitions>) {
   if (activity.id==="activate-program") {
     if (!program) throw Error("Choose a program installed on the equipped deck.");
-    const definition=programProfile(program);
+    const definition=programProfile(program,definitions);
     const native=nativeProgramClass(program);
     if (!definition?.mechanics && !native) throw Error("Configure this installed program in NETTools Programs first.");
     const hostile=get(program,"system.class")==="antipersonnelattacker";
@@ -341,8 +374,8 @@ export function activityNeedsRoll(actor:Actor,activity:Activity,run:NetRun) {
   return !!check && check!=="none" && check!=="gm";
 }
 
-export function activityActionCost(id:string,program?:Item) {
-  return profileFor({id},program).mechanics?.actionCost;
+export function activityActionCost(id:string,program?:Item,definitions?:ReturnType<typeof netDefinitions>) {
+  return profileFor({id},program,definitions).mechanics?.actionCost;
 }
 
 const evaluateOutcome = async (formula:string) => {
@@ -363,7 +396,7 @@ function objectTarget(id:string,marker:FloorObject,draft:Awaited<ReturnType<type
     draft.floors.find(candidate=>candidate.depth===room.depth && candidate.branch===room.branch);
   if (marker?.kind==="root" && floor?.id===draft.rootId) return {kind:"architecture",name:"Root"};
   const object=placedObject(floor,marker);
-  const entry=objectCatalog().find(candidate=>candidate.id===object.kind);
+  const entry=objectCatalog(false).find(candidate=>candidate.id===object.kind);
   const kind=entry?.template ?? object.kind;
   const targetKind=kind==="controlnode" ? "node" : kind==="password" || kind==="file" ? kind :
     entry?.group==="Black ICE" || kind==="blackice" || entry?.group==="Demon" || kind==="demon" ? "ice" : undefined;
@@ -429,7 +462,8 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     }};
   }
 
-  const definition=profileFor(activity,program), mechanics=definition.mechanics!;
+  let activeDefinitions=activity.id==="activate-program" ? netDefinitions("programs") : undefined;
+  const definition=profileFor(activity,program,activeDefinitions), mechanics=definition.mechanics!;
   const profileId=definition.id ?? activity.id;
   const limitsKey=activity.id==="activate-program" && program ? program.id! : profileId;
   if (mechanics.usesPerRun !== undefined && (state.used[limitsKey] ?? 0)>=mechanics.usesPerRun) throw Error("This entry has reached its use limit for the run.");
@@ -504,7 +538,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
   if (!Number.isInteger(rank) || rank<1) throw Error("Select a NET role with Interface.");
   const iceBonus=run.demon ? 0 : iceCheckModifier(scene,run,mechanics.check==="programAttack" ? "programAttack" : activity.id);
   const checkBonuses=run.demon ? 0 : installedPrograms(actor).filter(item=>activeProgram(item,state.programs)).map(item=>{
-    const definition=netDefinitions("programs").find(entry=>entry.id===slug(item.name) || entry.name.toLowerCase()===item.name.toLowerCase());
+    const definition=(activeDefinitions??=netDefinitions("programs")).find(entry=>entry.id===slug(item.name) || entry.name.toLowerCase()===item.name.toLowerCase());
     const configured=definition?.mechanics?.outcomes.filter(outcome=>outcome.operation==="checkModifier" && outcome.subject===profileId)
       .reduce((total,outcome)=>total+(Number(outcome.value)||0),0);
     if (configured===undefined) return 0;
@@ -554,6 +588,14 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     }
     const check=attack?.total;
     const automaticDefense=contested && target.kind==="ice" && !target.demon && !resolution;
+    const revealAfterCommit=async (takeover=false)=>{
+      if (resolution || run.demon || !(takeover || activity.id==="zap" || mode==="programAttack")) return;
+      try { await breakNetStealth(scene,run); }
+      catch (error) {
+        console.error(error);
+        ui.notifications?.warn("NET action saved. The GM must remove stealth from "+actor.name+".");
+      }
+    };
     const newExchange=()=>openExchange(scene,run.id,{
       attack:check ?? 0,attackBreakdown:attack?.breakdown,attackHTML:attack?.html,attackDice:attack?.diceJSON,rollerId:run.userId,
       activity,turn,title:definition.name,attacker:actor.name,target:target.name,speakerTokenId:run.avatarId,
@@ -564,11 +606,12 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       const pending=await newExchange();
       try {
         verify();
-        await scene.update(sessionUpdate(scene,run,{...state,exchange:pending}));
+        await saveChecked(scene,sessionUpdate(scene,run,{...state,exchange:pending}));
       } catch (error) {
         await finishExchange(pending,"cancelled");
         throw error;
       }
+      await revealAfterCommit();
       return;
     }
     let opposed:number | undefined;
@@ -616,11 +659,12 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       const pending=resolution?.exchange ?? await newExchange();
       try {
         await offerDamage(pending,defenseRoll ?? {total:opposed ?? 0,breakdown:""},damageSpecs,run.userId,target.name,target.program?.id ?? undefined,shieldName);
-        if (!resolution) await scene.update(sessionUpdate(scene,run,{...state,exchange:pending}));
+        if (!resolution) await saveChecked(scene,sessionUpdate(scene,run,{...state,exchange:pending}));
       } catch (error) {
         if (!resolution) await finishExchange(pending,"cancelled");
         throw error;
       }
+      await revealAfterCommit();
       return;
     }
     const messages:string[]=[];
@@ -702,7 +746,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
             const uuid=linksFor(scene)?.architectureUuid;
             if (uuid) discovery=discoveryPage(uuid,check);
             if (discovery) state.discoveryPageUuid=discovery.uuid;
-            (state.pendingScouts??=[]).push({key,originId:origin.id,raw:floors});
+            (state.pendingScouts??=[]).push({key,messageId:key,originId:origin.id,raw:floors});
             continue;
           }
           state.scoutedFloors=Array.from(new Set([...(state.scoutedFloors ?? []),...floors]));
@@ -803,7 +847,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     const previousRez=target.program && get(target.program,"system.rez.value");
     if (program && programChange!==undefined) await changeProgram(actor,program,programChange,scene.tokens.get(run.avatarId));
     if (target.actor && target.program && programDamage) await nativeRezDamage(target.actor,target.program,programDamage);
-    if (target.actor && Object.keys(update).length) await target.actor.update(update);
+    if (target.actor && Object.keys(update).length) await saveChecked(target.actor,update);
     let effectIds:string[]=[];
     const wallUpdates=state.unlocked.length!==(run.session?.unlocked.length ?? 0) ? passageMovementUpdates(scene,state.unlocked) : [];
     const previousMovement=wallUpdates.map(({_id})=>({_id,move:scene.walls.get(_id)!.move}));
@@ -813,8 +857,8 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
         effectIds=created.map(effect=>effect.id!);
       }
       if (wallUpdates.length) await scene.updateEmbeddedDocuments("Wall",wallUpdates);
-      const save=()=>scene.update({...sessionUpdate(scene,run,state),...netRevealUpdate(scene,run.netOwner ? [] : revealedFloors)});
-      if (control && !isDevice) await saveControls(run.session?.nodeControls ?? [],state.nodeControls,save);
+      const save=()=>saveChecked(scene,{...sessionUpdate(scene,run,state),...netRevealUpdate(scene,run.netOwner ? [] : revealedFloors)});
+      if (control && !isDevice) await saveControls(run.session?.nodeControls ?? [],state.nodeControls,save,scene);
       else await save();
     } catch (error) {
       if (previousMovement.length) await scene.updateEmbeddedDocuments("Wall",previousMovement);
@@ -824,6 +868,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       if (target.program && programDamage) await target.program.update({"system.rez.value":previousRez,"system.isRezzed":true} as Record<string,unknown>);
       throw error;
     }
+    await revealAfterCommit(hit && activity.id==="control" && !isDevice);
     // Commit the exchange before revealing devices or applying irreversible effects.
     for (const apply of afterCommit) {
       try { secondaryEffects.push(await apply()); }
@@ -849,7 +894,6 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
         outcomeBreakdown:outcomeRolls.join(" · "),hit,detail:cardDetail,damage:damageRolls});
       return ejectRun;
     }
-    if (!run.demon && hit && activity.id==="control" && !isDevice) await breakNetStealth(scene,run);
     if (discovery) await discoverJournal(discovery,run.userId).catch(error=>{
       console.error(error);
       ui.notifications?.warn("Pathfinder succeeded, but the discovery page could not be shared. Check the NetArch Discovery Page setting.");
@@ -857,10 +901,23 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     const breakdown=[attack?.breakdown,...outcomeRolls].filter(Boolean).join(" · ");
     const dvCheck=mode==="interfaceDV" && opposed!==undefined ? {dv:opposed,success:hit} : undefined;
     const content=netActionContent(definition.name,cardDetail,attack,[],damageRolls,breakdown,dvCheck);
-    await ChatMessage.create({content,speaker:ChatMessage.getSpeaker({actor}),
+    const posted=await ChatMessage.create({...(pathfinder ? {_id:pathfinder.key} : {}),content,speaker:ChatMessage.getSpeaker({actor}),
       flags:{"pneuma-nettools":{space:"netspace",...(pathfinder ? {pathfinder} : {}),header:{title:definition.name,action:definition.name,attackerName:actor.name,
         ...(dvCheck ? {defenseLabel:"DV "+dvCheck.dv} : {}),
         ...(activity.target ? {defenderName:target.name,defender:scene.tokens.get(activity.target)?.uuid} : {})}}}
-    }).catch(error=>console.error(error));
+    },pathfinder ? {keepId:true} : {}).catch(error=>{console.error(error);return null;});
+    // Only repair the saved ID if another module replaced or cancelled the card.
+    if (pathfinder && posted?.id!==pathfinder.key) {
+      const scout=state.pendingScouts?.find(row=>row.key===pathfinder.key);
+      if (scout && posted?.id) scout.messageId=posted.id;
+      else {
+        state.pendingScouts=state.pendingScouts?.filter(row=>row!==scout);
+        ui.notifications?.warn("Pathfinder saved without a chat card. No floors are pending.");
+      }
+      await saveChecked(scene,sessionUpdate(scene,run,state)).catch(error=>{
+        console.error(error);
+        ui.notifications?.warn("Check Pathfinder results. The card link could not be saved.");
+      });
+    }
   })};
 }

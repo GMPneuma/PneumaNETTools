@@ -1,3 +1,4 @@
+import {saveSetting} from "./gm-edits.js";
 import {MODULE_ID,sendCommand} from "./run-channel.js";
 import {grantPageAccess,linkedPage} from "./journal-pages.js";
 
@@ -20,9 +21,7 @@ export function discoveryFor(architectureUuid:string):Discovery {
 
 export async function saveDiscovery(value:Discovery) {
   if (!game.user?.isGM) return;
-  const rows=discoveries().filter(row=>row.architectureUuid!==value.architectureUuid);
-  if (value.journalPageUuid) rows.push({...value});
-  await game.settings!.set(MODULE_ID,"pathfinderDiscovery",rows);
+  await saveSetting("pathfinderDiscovery",value.journalPageUuid ? [{...value}] : [],undefined,value.architectureUuid);
 }
 
 export function discoveryPage(uuid:string,total:number) {

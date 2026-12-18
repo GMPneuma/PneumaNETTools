@@ -6,13 +6,16 @@ const replyPath = "flags." + MODULE_ID + ".reply";
 
 export interface Command {
   sceneId: string;
-  action: "demonAction" | "enlistDemon" | "entryBonus" | "smithy" | "allowEntry" | "blockEntry" | "requireAP" | "allowDirectEntry" | "join" | "joinStealth" | "watch" | "leaveWatch" | "out" | "safeOut" | "unsafeOut" | "endRunner" | "grantActions" | "backdoor" | "act" | "defend" | "cancelExchange" | "publish" | "hide" | "linkHere" | "createHere" | "unlink" | "deleteArch" | "revealPathfinder";
+  initiative?:{id:string;combatId:string;phase:"prepare"|"finish"|"cancel";rowId?:string};
+  edit?:import("./gm-edits.js").Edit;
+  action: "gmEdit" | "demonAction" | "enlistDemon" | "entryBonus" | "smithy" | "allowEntry" | "blockEntry" | "requireAP" | "allowDirectEntry" | "join" | "joinStealth" | "watch" | "leaveWatch" | "out" | "safeOut" | "unsafeOut" | "endRunner" | "grantActions" | "backdoor" | "act" | "defend" | "cancelExchange" | "publish" | "hide" | "linkHere" | "createHere" | "unlink" | "deleteArch" | "revealPathfinder";
   levels?:number;
   damageAction?:"roll"|"apply";
   bonus?: number;
   rollOptions?:NetRollOptions;
   activity?: {id:string; target?:string; program?:string; targetProgram?:string; deviceUuid?:string};
   messageId?:string;
+  missing?:boolean;
   architectureUuid?: string;
   endRun?: boolean;
   netArchName?: string;
@@ -73,6 +76,10 @@ export function sceneResources(scene:Scene) {
 }
 
 function submit(command:Command,user:User) {
+  if (command.action==="gmEdit") {
+    if (!user.isGM || !command.edit) return Promise.reject(Error("Only a GM can edit NETTools settings and access points."));
+    return import("./gm-edits.js").then(({applyRemote})=>applyRemote(command.edit!));
+  }
   const scene=game.scenes?.get(command.sceneId);
   const admin=["linkHere","createHere","deleteArch","unlink"].includes(command.action);
   const keys=scene && !admin ? [...sceneResources(scene),"User."+user.id] : undefined;
@@ -102,7 +109,11 @@ export function registerCommands(process: typeof handler) {
     if (user.id === game.user?.id && authorId === game.users?.activeGM?.id && typeof response === "string") {
       let reply: Reply;
       try { reply = JSON.parse(response); } catch { return; }
-      if (reply?.id) pending.get(reply.id)?.(reply);
+      if (reply?.id) {
+        const finish=pending.get(reply.id);
+        if (finish) finish(reply);
+        else for (const [signature,id] of retries) if (id===reply.id) retries.delete(signature);
+      }
     }
     const json = get(requestPath);
     if (!game.user?.isActiveGM || authorId !== user.id || typeof json !== "string") return;
@@ -150,6 +161,7 @@ export async function sendCommand(command: Command): Promise<void> {
       reject(Error("The GM did not reply. Check the run before trying again."));
     }, 15000);
     const finish = (reply: Reply) => {
+      if (pending.get(id)!==finish) return;
       clearTimeout(timer);
       pending.delete(id);
       retries.delete(signature);

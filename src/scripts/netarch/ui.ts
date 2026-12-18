@@ -1,3 +1,4 @@
+import {commandOnly} from "./changed-fields.js";
 import {SceneWindow} from "./scene-window.js";
 import {addSceneButton, type SceneTools} from "./scene-controls.js";
 import type {APChanges, APDetails, ScannerOptions} from "./data.js";
@@ -145,15 +146,17 @@ export class ScannerPanel extends SceneWindow {
         } catch { /* Missing or invalid imported reference uses the row fallback. */ }
       }
     }
-    this.pruneSelection();
+    const labels=new Map(accessPointTypes({includeDisabled:true}).map(type=>[type.id,type.label]));
     const runner = this.runner;
+    const distances=new Map(documents.map(doc=>[doc.id!,sceneDistance(runner,doc,this.scene.grid)]));
+    this.pruneSelection(distances);
     if (!runner) this.runnerId = "";
     const {states, nextPulseEnd} = this.snapshotControls(documents, runner?.uuid ?? null);
     const options = visibleControls();
     const selectedStates: Record<string, boolean>[] = [];
     const rows = documents.map((doc) => {
       const data = apData(doc);
-      const distance = sceneDistance(runner, doc, this.scene.grid);
+      const distance = distances.get(doc.id!) ?? null;
       const visible = withinRadius(distance, this.radius);
       const state = states.get(doc.id!)!;
       if (visible && this.selected.has(doc.id!)) selectedStates.push(state);
@@ -161,7 +164,7 @@ export class ScannerPanel extends SceneWindow {
       const users = (discovery?.users ?? []).map((id) => game.users!.get(id)?.name).filter(Boolean);
       const recipients = (discovery?.runners ?? []).map((uuid) => tokenNames.get(uuid) ?? "Removed Netrunner token");
       return {
-        id: doc.id, name: doc.name, type: typeInfo(data.type)?.label ?? "Access Point",
+        id: doc.id, name: doc.name, type: labels.get(data.type ?? '') ?? "Access Point",
         netarch: data.netarch ? netNames.get(data.netarch) ?? "Missing Architecture" : "Undefined Scene NetArch",
         color: colorFor(data.netarch, this.scene), distance, distanceText: distance === null ? "—" : distance.toFixed(1),
         visible, selected: this.selected.has(doc.id!),
@@ -232,23 +235,30 @@ export class ScannerPanel extends SceneWindow {
     }));
   }
 
+  preview?:{message:ChatMessage;user:User|null|undefined;card:ReturnType<ChatMessage["renderHTML"]>};
   async renderRollCard(root: HTMLElement) {
     const host = root.querySelector<HTMLInputElement>(".ap-roll-card")!;
     if (!host) return;
     const messageId = this.messageId;
     const message = game.messages?.get(messageId ?? "");
-    if (!message || !message.visible) {
+    const canPreview=(card:ChatMessage)=>card.visible && card.isContentVisible!==false;
+    if (!message || !canPreview(message)) {
+      this.preview=undefined;
       host.textContent = "The original Scanner chat card is no longer available.";
       return;
     }
     try {
-      // Render a fresh copy through Foundry, retaining system dice markup and listeners.
-      const card = await message.renderHTML();
+      if (this.preview?.message!==message || this.preview.user!==game.user)
+        this.preview={message,user:game.user,card:message.renderHTML()};
+      const preview=this.preview;
+      const card=await preview.card;
+      if (preview!==this.preview || preview.user!==game.user || !canPreview(message)) return;
       if (!host.isConnected || this.messageId !== messageId || game.messages!.get(messageId ?? "") !== message) return;
       if (!card) throw new Error("The Scanner chat card could not be rendered.");
       card.querySelectorAll<HTMLInputElement>(".pneuma-open-scanner").forEach((button) => button.remove());
       host.replaceChildren(card);
     } catch (error) {
+      this.preview=undefined;
       if (host.isConnected && this.messageId === messageId) host.textContent = "The Scanner chat card could not be displayed. See the original message in chat.";
       console.error(`${MODULE_ID} | Scanner roll preview`, error);
     }
@@ -304,11 +314,11 @@ export class ScannerPanel extends SceneWindow {
     return Array.from(this.selected, id => this.scene.tokens.get(id)!);
   }
 
-  pruneSelection() {
+  pruneSelection(distances?:Map<string,number|null>) {
     const runner = this.runner;
     for (const id of this.selected) {
       const doc = this.scene.tokens.get(id);
-      if (!isAP(doc) || !withinRadius(sceneDistance(runner, doc, this.scene.grid), this.radius)) {
+      if (!isAP(doc) || !withinRadius(distances ? distances.get(id) ?? null : sceneDistance(runner, doc, this.scene.grid), this.radius)) {
         this.selected.delete(id);
         this.bulkChanges = {};
       }
@@ -435,7 +445,9 @@ export function registerUI() {
   for (const hook of ["updateChatMessage", "deleteChatMessage"] as const) {
     Hooks.on(hook, (message: ChatMessage) => {
       for (const panel of panels.values()) {
-        if (panel.messageId === message.id && panel.rendered && !panel.busy) panel.render(false);
+        if (panel.messageId !== message.id) continue;
+        panel.preview=undefined;
+        if (panel.rendered && !panel.busy) panel.render(false);
       }
     });
   }
@@ -444,7 +456,7 @@ export function registerUI() {
     if (!changed(changes,["name","ownership","items","system.roleInfo"])) return;
     for (const panel of panels.values()) if (panel.scene.tokens.some(token=>token.actorId===actor.id)) queuePanel(panel);
   });
-  Hooks.on("updateUser", () => refreshPanels());
+  Hooks.on("updateUser", (_user,changes) => { if (!commandOnly(changes)) refreshPanels(); });
   for (const hook of ["createItem", "updateItem", "deleteItem"] as const) {
     Hooks.on(hook, (item: Item) => {
       if (!["netarch", "role"].includes(item.type)) return;

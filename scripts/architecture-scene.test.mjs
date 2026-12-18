@@ -806,10 +806,12 @@ test("a failed map publication rolls back, and interrupted cleanup resumes the p
   const old=net.tokens.map(token=>token.id),oldWalls=net.walls.map(wall=>wall.id);
   const updateScene=net.update;
   net.update=async function(changes,...options) {
+    if (changes[prefix+"builtRevision"]==="veto") return;
     if (changes[prefix+"builtRevision"]) throw Error("map update failed");
     return updateScene.call(this,changes,...options);
   };
   await assert.rejects(rebuildScene(net,arch,"second"),/map update failed/);
+  await assert.rejects(rebuildScene(net,arch,"veto"),/did not publish/);
   assert.deepEqual(net.tokens.map(token=>token.id),old);
   assert.deepEqual(net.walls.map(wall=>wall.id),oldWalls);
   assert.equal(get(net,prefix+"builtRevision"),"first");

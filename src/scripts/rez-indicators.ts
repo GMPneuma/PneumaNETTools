@@ -1,3 +1,4 @@
+import {currentDeck} from "./deck-gear.js";
 import { changesSeatFields } from "./netarch/changed-fields.js";
 import { linksFor, physicalScene } from "./access.js";
 import { activeProgram, installedPrograms, nativeProgramClass } from "./native-net.js";
@@ -139,9 +140,10 @@ export function registerRezIndicators() {
     const seen=new Set<string>();
     for (const token of scene.tokens) {
       if (!token.id) continue;
-      seen.add(token.id);
       const run=members.get(token.id);
       const actor=(run && bodies.get(run.bodyUuid)?.actor) ?? token.actor;
+      if (!run && !currentDeck(actor)) continue;
+      seen.add(token.id);
       const legacy=run?.session?.programs;
       const prior=bindings.get(token.id);
       if (prior?.token===token && prior.actor===actor && prior.legacy?.length===legacy?.length &&
@@ -221,6 +223,7 @@ export function registerRezIndicators() {
       let catalog:Map<string,string|undefined>|undefined;
       const descriptions=()=>catalog ??= new Map(netDefinitions("programs").map(entry=>[entry.name.toLowerCase(),entry.effect]));
       for (const [id,binding] of bindings) {
+        if (!binding.dirty && !strips.has(id)) continue;
         const object=binding.token.object;
         const visible=!!object?.isVisible && (!binding.token.hidden || game.user?.isGM);
         if (visible && binding.dirty) {
@@ -246,6 +249,7 @@ export function registerRezIndicators() {
       matched=true;
     }
     if (matched) schedule();
+    else if (canvas?.scene?.tokens.some(token=>token.actor===actor)) schedule(true);
   }
 
   Hooks.on("canvasReady",()=>{clear();schedule(true);});

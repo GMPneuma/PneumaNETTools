@@ -1,3 +1,4 @@
+import {activeScenes} from "./run-index.js";
 import { linksFor } from "./access.js";
 import { partyFor } from "./run-party.js";
 import { networkFor } from "./network.js";
@@ -81,7 +82,7 @@ export function selectedPlaylist() {
   const current=partyFor(here);
   if (current && (current.watchers.includes(user) || current.members.some(m=>m.userId===user && !m.resident)))
     return networkFor(here)?.playlistId;
-  for (const net of game.scenes?.contents ?? []) {
+  for (const net of activeScenes()) {
     if (linksFor(net)?.meatspaceSceneUuid!==here.uuid ||
         !partyFor(net)?.members.some(m=>m.userId===user && !m.resident)) continue;
     const network=networkFor(net);

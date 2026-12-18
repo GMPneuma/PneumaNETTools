@@ -17,7 +17,9 @@ export function linksFor(scene: Scene): SceneLinks | null {
 
 export function physicalScene(scene: Scene) {
   const uuid = linksFor(scene)?.meatspaceSceneUuid;
-  return uuid ? game.scenes?.find(candidate => candidate.uuid === uuid) : undefined;
+  if (!uuid) return;
+  const host=game.scenes?.get?.(uuid.split(".")[1]!);
+  return host?.uuid===uuid ? host : game.scenes?.find(candidate=>candidate.uuid===uuid);
 }
 
 export function combatMatchesMeatspace(combat:Combat,physical:Scene) {
@@ -167,22 +169,32 @@ export function architectureDiscovered(scene: Scene, user: User) {
 }
 
 function linkedArchitectures(physical: Scene) {
-  return (game.scenes?.contents ?? []).filter(scene => linksFor(scene)?.meatspaceSceneUuid === physical.uuid);
+  const unique=new Map<string,Scene|null>();
+  const direct:Scene[]=[];
+  for (const scene of game.scenes?.contents ?? []) {
+    const link=linksFor(scene);
+    if (link?.meatspaceSceneUuid!==physical.uuid) continue;
+    unique.set(link.architectureUuid,unique.has(link.architectureUuid) ? null : scene);
+    if (!requiresAccessPoint(scene)) direct.push(scene);
+  }
+  return {direct,unique};
 }
 
 export function accessPointOptions(body: TokenDocument, user: User) {
+  if (!body.parent || !eligibleBody(body,user)) return [];
+  return pointOptions(body,body.parent,user,linkedArchitectures(body.parent).unique);
+}
+
+function pointOptions(body:TokenDocument,physical:Scene,user:User,links:Map<string,Scene|null>) {
   const options: {accessPoint: TokenDocument; netScene: Scene; blockedSight: boolean; outOfRange?: boolean}[] = [];
-  const physical = body.parent;
-  if (!physical || !eligibleBody(body,user)) return options;
-  const links = linkedArchitectures(physical);
   for (const point of physical.tokens) {
     const ap=accessPointData(point);
     if (!ap?.netarch || !canSeeAccessPoint(point,user)) continue;
-    const targets = links.filter(scene => linksFor(scene)?.architectureUuid === ap.netarch);
-    if (targets.length !== 1) continue;
+    const netScene=links.get(ap.netarch);
+    if (!netScene) continue;
     const status = entryStatus(body,point);
     if (status !== "unreachable") options.push({
-      accessPoint: point, netScene: targets[0]!, blockedSight: status === "blockedSight",
+      accessPoint: point, netScene, blockedSight: status === "blockedSight",
       ...(status === "outOfRange" ? {outOfRange: true} : {}),
     });
   }
@@ -196,7 +208,8 @@ export function availableAccessPoints(body: TokenDocument, user: User) {
 export function entryOptions(body: TokenDocument, user: User): {netScene: Scene; accessPoint?: TokenDocument; blockedSight?: boolean; outOfRange?: boolean}[] {
   const physical = body.parent;
   if (!physical || !eligibleBody(body,user)) return [];
-  const direct = linkedArchitectures(physical).filter(net => !requiresAccessPoint(net)).map(netScene => ({netScene}));
-  const points = accessPointOptions(body,user).filter(({netScene}) => requiresAccessPoint(netScene));
+  const links=linkedArchitectures(physical);
+  const direct = links.direct.map(netScene => ({netScene}));
+  const points = pointOptions(body,physical,user,links.unique).filter(({netScene}) => requiresAccessPoint(netScene));
   return [...direct,...points];
 }

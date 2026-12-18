@@ -1,4 +1,4 @@
-import { mapFor, netObjectOnRevealedFloor, netPassage, netRevealUpdate, revealedNetFloors, roomBounds, tileFloor, tileObject, tokenObject, tokenRoom, visitedNetFloors } from "./net-session.js";
+import { invalidateRooms, mapFor, netObjectOnRevealedFloor, netPassage, netRevealUpdate, revealedNetFloors, roomBounds, tileFloor, tileObject, tokenObject, tokenRoom, visitedNetFloors } from "./net-session.js";
 import { MODULE_ID, onGMQueue, sceneResources } from "./run-channel.js";
 import { isResidentToken, residentTokens, runnersFor, type NetRun } from "./run-party.js";
 import { changesSeatFields } from "./netarch/changed-fields.js";
@@ -211,7 +211,7 @@ export function registerNetFloorDisplay() {
 
   function refresh() {
     const scene = canvas?.ready && canvas.scene;
-    if (!scene || !canvas?.primary || !canvas.interface) {
+    if (!scene || !canvas?.primary || !canvas.interface || (!mapFor(scene) && !get(scene,scope+".links") && !get(scene,scope+".run"))) {
       refreshPasswords();
       refreshDefeatedArt();
       return clear();
@@ -359,8 +359,9 @@ export function registerNetFloorDisplay() {
     if (wall.parent===canvas?.scene && netPassage(wall)) schedule();
   });
   Hooks.on("updateScene",(scene,changes)=>{
-    if (scene!==canvas?.scene) return;
     const layout=changesSeatFields(changes,[scope+".runMap","grid.size"]);
+    if (layout) invalidateRooms(scene);
+    if (scene!==canvas?.scene) return;
     if (changesSeatFields(changes,["obstacle","run.opened","run.shared.unlocked","run.session.unlocked","run.shared.iceRez","run.session.iceRez"]
       .map(key=>scope+"."+key))) schedule();
     if (!layout && !changesSeatFields(changes,["links","visibility","playerListed","ownerActorIds","ownerTokenId","run.avatarId","run.userId","run.watchers","run.members",
@@ -370,6 +371,7 @@ export function registerNetFloorDisplay() {
     updateVision(scene,layout);
   });
   for (const hook of ["createRegion","updateRegion","deleteRegion"] as const) Hooks.on(hook,(region:RegionDocument)=>{
+    if (region.parent) invalidateRooms(region.parent);
     if (region.parent===canvas?.scene) schedule();
   });
   Hooks.on("deleteToken",token=>{

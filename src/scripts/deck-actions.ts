@@ -1,5 +1,6 @@
+import {combatScenes} from "./run-index.js";
 import {currentDeck,gear,source,deckDisabled} from "./deck-gear.js";
-import {MODULE_ID,onGMQueue,sendCommand,type Command} from "./run-channel.js";
+import {MODULE_ID,onGMQueue,sceneResources,sendCommand,type Command} from "./run-channel.js";
 import {runnersFor,type NetRun} from "./run-party.js";
 import {installedPrograms,activeProgram} from "./native-net.js";
 import {planActivity} from "./net-session.js";
@@ -70,12 +71,12 @@ export async function takeEntry(scene:Scene,run:NetRun,actor:Actor,cmd:Command){
 export function registerEntryCards(){
   Hooks.on("updateCombat",(combat,changes)=>{
     if(!game.user?.isActiveGM || changes.turn===undefined && changes.round===undefined)return;
-    for(const scene of game.scenes ?? [])for(const run of runnersFor(scene)){
+    for(const scene of combatScenes(combat.id))for(const run of runnersFor(scene)){
       if(run.combatId!==combat.id)continue;
       const offer=get(scene.tokens.get(run.avatarId)??{},path) as Offer|undefined;
       if(!offer || offer.runId!==run.id)continue;
       if(offer.turn ? offer.turn!==turn(combat) : combat.round!>1 || combat.previous?.combatantId===run.combatantId)
-        void onGMQueue(()=>expireEntry(scene,run)).catch(console.error);
+        void onGMQueue(()=>expireEntry(scene,run),sceneResources(scene)).catch(console.error);
     }
   });
   Hooks.on("renderChatMessageHTML",(message,html)=>{

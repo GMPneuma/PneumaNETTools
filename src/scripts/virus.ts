@@ -1,3 +1,4 @@
+import {combatScenes} from "./run-index.js";
 import {avatarRoom,rootObject,tokenRoom} from "./net-session.js";
 import {partyFor,runnersFor,type NetRun} from "./run-party.js";
 import {MODULE_ID,onGMQueue,sceneResources} from "./run-channel.js";
@@ -108,7 +109,7 @@ export function registerVirusTurns() {
   function tick(combat?:Combat) {
     if (!game.user?.isActiveGM) return;
     const round=roundKey(combat);
-    for (const scene of game.scenes ?? []) for (const run of runnersFor(scene)) {
+    for (const scene of combatScenes(combat?.id ?? null)) for (const run of runnersFor(scene)) {
       if (!run.virus || run.virus.dv || run.exiting || run.combatId!==(combat?.id ?? null) ||
         combat && combat.combatant?.id!==run.combatantId || run.virus.lastRound===round) continue;
       void onGMQueue(async()=>{

@@ -1,3 +1,4 @@
+import {saveSetting} from "./gm-edits.js";
 import { archiveBackgrounds, backgroundChoices, DEFAULT_FLOOR_COLOR, entranceSides, renderBackgroundPreview, systemBackgrounds, type SceneBackground } from "./architecture-backgrounds.js";
 
 class BackgroundSettings extends foundry.applications.api.ApplicationV2 {
@@ -5,6 +6,7 @@ class BackgroundSettings extends foundry.applications.api.ApplicationV2 {
     id:"pnt-background-settings", classes:["pnt-background-settings"], window:{title:"NetArch Scene Backgrounds",resizable:true},
     position:{width:840,height:670},
   };
+  private revision=JSON.stringify(game.settings!.get("pneuma-nettools","sceneBackgrounds"));
   private entries = backgroundChoices();
   private original = JSON.stringify(this.entries);
 
@@ -201,7 +203,8 @@ class BackgroundSettings extends foundry.applications.api.ApplicationV2 {
         if (entries.some(entry=>entry.edgeMargin!=null && !Number.isSafeInteger(entry.edgeMargin*2))) throw Error("Enter a valid edge margin in pixels.");
         const names = entries.map(entry=>entry.name.toLowerCase());
         if (new Set(names).size !== names.length) throw Error("Give each background a different name.");
-        await game.settings!.set("pneuma-nettools","sceneBackgrounds",entries);
+        await saveSetting("sceneBackgrounds",entries,this.revision);
+        this.revision=JSON.stringify(entries);
         await this.close();
       } catch (error) {ui.notifications?.error(error instanceof Error ? error.message : String(error));}
       finally {form.inert = false;}

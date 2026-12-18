@@ -1,3 +1,5 @@
+import {activeScenes,tokenScenes,combatScenes} from "./run-index.js";
+import {saveChecked} from "./persistence.js";
 import {saveControls} from "./control-ownership.js";
 import {offerEntry,expireEntry,takeEntry,swapPrograms} from "./deck-actions.js";
 import {finishGear} from "./deck-recovery.js";
@@ -16,6 +18,7 @@ import { activeProgram, changeProgram, installedPrograms, promptInterfaceRoll, r
 import { controlDeviceUuidSync, revealPathfinder } from "./net-session.js";
 import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, linkedDeviceNodes, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
 import { netRollOptions, withNetLuck, rollNetInitiative } from "./net-roll.js";
+import {acceptEntry,cancelEntry,enlistBody,needsInitiative,promptJackInitiative} from "./jack-initiative.js";
 import { isStealthed, netBonus, postStealthCheck, stealthEntry } from "./net-stealth.js";
 import { directIce, nextExitHit, applyExitDamage, beginRegularNetInitiative, cancelIceStealth, enterIceFloor, iceFloorMovementPending, pendingIce, pursuingIce, recheckIceFloor, releaseIce, resolveIceCheck, resumeIceInitiative, unsafeIceExit } from "./black-ice.js";
 import { architectureDiscovered, combatMatchesMeatspace, entryAllowed, availableAccessPoints, interfaceActions as limitFor, linksFor, meatspaceCombat, physicalScene, requiresAccessPoint, stealthNetrunningAllowed } from "./access.js";
@@ -220,7 +223,9 @@ async function deleteArchitecture(scene: Scene, architectureUuid: string | undef
 function bodyFor(scene: Scene, uuid: string | null) {
   const resident=uuid && scene.tokens.get(uuid.split(".").at(-1)!);
   if (resident && resident.uuid===uuid && isResidentToken(scene,resident)) return resident;
-  return physicalScene(scene)?.tokens.find(body => body.uuid === uuid);
+  if (!uuid) return;
+  const token=physicalScene(scene)?.tokens.get(uuid.split(".").at(-1)!);
+  return token?.uuid===uuid ? token : undefined;
 }
 
 export function getAvatarCombatant(token: TokenDocument): Combatant | undefined {
@@ -355,17 +360,25 @@ function runnerCombatant(combat: Combat, run: NetRun) {
 async function spend<T>(combat: Combat | undefined, row: Combatant | undefined, actor: Actor | null, apply: () => Promise<T>, cost = 1, programId?:string) {
   if (!combat) return apply();
   if (!row || combat.combatant?.id !== row.id) throw Error("Wait for the runner's turn.");
-  const previous = budget(row);
+  const previous = structuredClone(budget(row));
+  const turn=turnKey(combat);
   const {round,spent,bonus,bonusTurn,programs,total,base}=turnBudget(combat,row,actor);
   if (programId && programs.includes(programId)) throw Error(programRoundMessage);
   if (cost === 0 && !programId) return apply();
   if (!base) throw Error("Select a NET role with Interface.");
   if (spent + cost > total) throw Error("No NET Actions remain this turn.");
   const activations=programId ? [...programs,programId] : previous?.programs && programs;
-  await row.update({[ledgerPath]: {round, spent: spent + cost, ...(bonus ? {bonus,bonusTurn} : {}), ...(activations ? {programs:activations} : {})}});
-  try { return await apply(); }
-  catch (error) {
-    await row.update(previous ? {[ledgerPath]: {...(activations ? {programs:[]} : {}),...previous}} : {[path + ".-=actions"]: null});
+  const reserved={round,spent:spent+cost,...(bonus ? {bonus,bonusTurn} : {}),...(activations ? {programs:activations} : {})};
+  await saveChecked(row,{[ledgerPath]:reserved});
+  const savedBudget=JSON.stringify(budget(row));
+  try {
+    if (turnKey(combat)!==turn || !combat.started || !combat.active || combat.combatants.get(row.id!)!==row)
+      throw Error("The turn changed. Try the action on the current turn.");
+    return await apply();
+  } catch (error) {
+    const current=budget(row);
+    if (JSON.stringify(current)===savedBudget && combat.combatants.get(row.id!)===row)
+      await saveChecked(row,previous ? {[ledgerPath]:{...(activations ? {programs:[]} : {}),...previous}} : {[path+".-=actions"]:null});
     throw error;
   }
 }
@@ -442,11 +455,11 @@ function visibilityChanges(scene: Scene, enable: boolean): Record<string, unknow
 
 export async function migratePublicViews() {
   if (!game.user?.isActiveGM) return;
-  await onGMQueue(async()=>{
-    for (const scene of game.scenes ?? []) {
+  for (const scene of game.scenes ?? []) {
+    if (legacyVisibility(scene)) await onGMQueue(async()=>{
       if (legacyVisibility(scene)) await scene.update(visibilityChanges(scene,!!linksFor(scene)));
-    }
-  });
+    },sceneResources(scene));
+  }
 }
 
 async function setVisibility(scene: Scene, enable: boolean) {
@@ -503,7 +516,7 @@ function controllerFor(body:TokenDocument,requester:User) {
 }
 
 function alreadyConnected(body:TokenDocument,linked=body.actorLink) {
-  return game.scenes?.some(scene=>runnersFor(scene).some(member=>{
+  return Array.from(activeScenes()).some(scene=>runnersFor(scene).some(member=>{
     if (member.bodyUuid===body.uuid) return true;
     if (!linked || !body.actorId) return false;
     const other=bodyFor(scene,member.bodyUuid);
@@ -512,6 +525,7 @@ function alreadyConnected(body:TokenDocument,linked=body.actorLink) {
 }
 
 async function join(scene: Scene, requester: User, command: Command) {
+  const finishing=command.initiative?.phase==="finish" ? acceptEntry(command,requester) : undefined;
   const stealth=command.action==="joinStealth";
   if (stealth && !stealthNetrunningAllowed()) throw Error("The GM has disabled Stealth Netrunning.");
   if (!entryAllowed(scene)) throw Error("The GM has closed this architecture to Jack In.");
@@ -526,25 +540,38 @@ async function join(scene: Scene, requester: User, command: Command) {
   const defenders=residentTokens(scene);
   if (alreadyConnected(body) || defenders.some(token=>token.actorId===body.actorId))
     throw Error("Jack out of the current run first.");
-  if ((command.accessPointUuid || requiresAccessPoint(scene)) && !availableAccessPoints(body, requester).some(entry => entry.netScene.id === scene.id && entry.accessPoint.uuid === command.accessPointUuid))
+  const verifyEntry=()=>{
+    if (physicalScene(scene)?.tokens.get(body.id!)!==body || !entryAllowed(scene) || deckDisabled(body.actor))
+      throw Error("The runner or architecture is no longer available.");
+    if ((command.accessPointUuid || requiresAccessPoint(scene)) && !availableAccessPoints(body, requester).some(entry => entry.netScene.id === scene.id && entry.accessPoint.uuid === command.accessPointUuid))
     throw Error("No discovered access point for this architecture is in connection range and line of sight.");
+  };
+  verifyEntry();
   const map=mapFor(scene);
   const first=map?.rooms.find(room=>room.id===map.entryId);
   const entry=first ? {x:first.x+scene.grid.size/2,y:first.y+scene.grid.size/2} : obstacleEntry(scene);
   if (!entry) throw Error("Rebuild the NetSpace scene before jacking in.");
   const party=partyFor(scene);
   const existing=party?.members[0];
+  // Initiative can move the current combatant's index while the player rolls.
+  if (finishing) command.turnKey=turnKey(game.combats?.get(command.initiative!.combatId));
   const active = verifyTurn(scene, existing ? runnersFor(scene)[0]! : null, command);
   const combat=active ?? (existing?.combatId ? game.combats?.get(existing.combatId) : undefined);
-  const waiting=combat?.active && !combat.started && foundry.utils.getProperty(combat,initiativePath)===scene.id &&
+  const waiting=combat?.active && !combat.started && !!foundry.utils.getProperty(combat,initiativePath) &&
     combatMatchesMeatspace(combat,body.parent!);
   if (existing?.combatId && !active && !waiting) throw Error("End the previous encounter's NET run before joining.");
   const row=combat?.combatants.find(candidate=>candidate.token?.uuid===body.uuid);
-  const enlist=combat && !row && (waiting || foundry.utils.getProperty(combat,path+".iceEncounter")===scene.id);
-  if (combat && !row && !enlist) throw Error("Add the runner's meatspace body to the encounter first.");
+  if (command.initiative?.phase==="prepare") {
+    if (!active) throw Error("The encounter changed. Try Jack In again.");
+    await enlistBody(active,body,command,user,requester);
+    return;
+  }
+  if (finishing && (!active || row!==finishing)) throw Error("The encounter changed. Try Jack In again.");
+  const enlist=combat && !row && (waiting || !!foundry.utils.getProperty(combat,path+".iceEncounter"));
+  if (combat && !row && !enlist) throw Error("The encounter changed. Try Jack In again.");
   const blind = !hasVirtuality(body.actor);
   const options=netRollOptions(stealth ? command.rollOptions : undefined);
-  await spend(enlist ? undefined : active, row, body.actor, () => withNetLuck(body.actor,options.luck,async () => {
+  await spend(enlist || finishing ? undefined : active, row, body.actor, () => withNetLuck(body.actor,options.luck,async () => {
     const quiet=stealth ? await stealthEntry(scene,body,options) : undefined;
     verifyTurn(scene,existing ? runnersFor(scene)[0]! : null,command);
     const id = foundry.utils.randomID();
@@ -566,7 +593,14 @@ async function join(scene: Scene, requester: User, command: Command) {
       combatantId: row?.id ?? null, opened: false, watchers: party?.watchers.filter(id=>id!==user.id) ?? [], grants: foundry.utils.deepClone(party?.grants ?? [])};
     const owners:Awaited<ReturnType<typeof ownerMember>>[]=[];
     let added:Combatant|undefined;
+    const previousBudget=finishing && structuredClone(budget(finishing));
     try {
+      if (finishing && active && row) {
+        const position=active.turns.findIndex(turn=>turn.id===row.id);
+        if (position<0) throw Error("The runner is no longer in initiative.");
+        const firstRound=(active.round ?? 1)+(position<(active.turn ?? 0) ? 1 : 0);
+        await saveChecked(row,{[ledgerPath]:{round:firstRound,spent:stealth ? 2 : 1}});
+      }
       if (combat && enlist) {
         const previous=combat.combatant?.id;
         [added]=await combat.createEmbeddedDocuments("Combatant",[{actorId:body.actorId,sceneId:body.parent!.id,tokenId:body.id,
@@ -578,7 +612,7 @@ async function join(scene: Scene, requester: User, command: Command) {
           const turn=active.turns.findIndex(entry=>entry.id===previous);
           if (previous && turn>=0 && active.combatant?.id!==previous) await active.update({turn});
           const firstRound=(active.round ?? 1)+(active.turns.indexOf(added)<=(active.turn ?? 0) ? 1 : 0);
-          await added.update({[ledgerPath]:{round:firstRound,spent:stealth ? 2 : 1}});
+          await saveChecked(added,{[ledgerPath]:{round:firstRound,spent:stealth ? 2 : 1}});
         }
       }
       if (blind) await applyMeatspaceBlindness(body,id);
@@ -592,19 +626,24 @@ async function join(scene: Scene, requester: User, command: Command) {
       }
       const members=[...(party?.members ?? []),memberOf(run),...owners.map(owner=>owner.member)];
       const enteredFloors=floor && !netOwner ? [floor.id] : [];
+      verifyEntry();
+      if (!enlist) verifyTurn(scene,existing ? runnersFor(scene)[0]! : null,command);
       if (party) await scene.update({...(party.shared ? {[runPath+".shared"]:party.shared} : {}),[runPath+".members"]:members,[runPath+".watchers"]:run.watchers,[runPath+".grants"]:run.grants,...netRevealUpdate(scene,enteredFloors,true),...ownership});
       else await scene.update({...(dormantShared(scene) ? {[path+".-=demonShared"]:null} : {}),[runPath]:{members,...(dormantShared(scene) ? {shared:dormantShared(scene)} : {}),opened:false,watchers:[],grants:run.grants,enteredFloors,
         baseline:Array.from(scene.tokens).filter(doc=>foundry.utils.getProperty(doc,path+".generatedIce") || foundry.utils.getProperty(doc,path+".generatedDemon")).map(doc=>doc.toObject()),
         doors:Array.from(scene.walls).filter(doc=>doc.door && foundry.utils.getProperty(doc,path+".generated")).map(doc=>({_id:doc.id!,ds:doc.ds})),
         tiles:Array.from(scene.tiles).filter(doc=>foundry.utils.getProperty(doc,path+".generated")).map(doc=>({_id:doc.id!,hidden:doc.hidden}))},...ownership});
+      const saved=partyFor(scene)?.members.find(member=>member.id===id);
+      if (saved?.avatarId!==avatar.id || !saved) throw Error("Foundry did not save the runner connection.");
     } catch (error) {
+      if (finishing && row) await saveChecked(row,previousBudget ? {[ledgerPath]:previousBudget} : {[path+".-=actions"]:null}).catch(console.error);
       if (added?.id && combat) await combat.deleteEmbeddedDocuments("Combatant",[added.id]);
       for (const owner of owners) await owner.rollback();
       try { if (blind) await clearMeatspaceBlindness(body,id); }
       finally { await avatar.delete(); }
       throw error;
     }
-    if (quiet) await postStealthCheck(user.id!,"Jack In (Stealth)",quiet.hidden,quiet.roll,quiet.opponents,body.actor ?? undefined);
+    if (quiet) await postStealthCheck(user.id!,"Jack In (Stealth)",quiet.hidden,quiet.roll,quiet.opponents,body.actor ?? undefined).catch(console.error);
   }),stealth ? 2 : 1);
 }
 
@@ -615,7 +654,7 @@ async function saveRunnerExit(scene:Scene,run:NetRun,changes:Record<string,unkno
   const remaining=last ? [] : controls.map(node=>
     node.owner===run.id ? {id:node.id,lastTurn:node.lastTurn} : node);
   if (!last && controls.some(node=>node.owner===run.id)) changes[runPath+".shared.nodeControls"]=remaining;
-  await saveControls(controls,remaining,()=>scene.update(changes));
+  await saveControls(controls,remaining,()=>saveChecked(scene,changes),scene);
 }
 
 async function leaveRun(scene:Scene,run:NetRun,safe=false,closing=false) {
@@ -680,8 +719,14 @@ async function leaveRun(scene:Scene,run:NetRun,safe=false,closing=false) {
   if (combat) {
     const row=run.combatantId ? combat.combatants.get(run.combatantId) : undefined;
     if (row?.id && foundry.utils.getProperty(row,path+".iceRunner")===run.id) await combat.deleteEmbeddedDocuments("Combatant",[row.id]);
-    if (!remaining.length && (ownedEncounter || waitingHere)) {
-      if (!ownedEncounter || combat.combatants.size) await combat.update({[path+".-=iceEncounter"]:null,[path+".-=iceInitiativePending"]:null});
+    if (!remaining.length && (ownedEncounter || waitingHere || !combat.started && foundry.utils.getProperty(combat,initiativePath))) {
+      const other=Array.from(combatScenes(combat.id)).find(net=>net!==scene);
+      if (other) {
+        if (ownedEncounter || waitingHere) await combat.update({...(ownedEncounter ? {[path+".iceEncounter"]:other.id} : {}),
+          ...(waitingHere ? {[initiativePath]:other.id} : {})});
+        const member=runnersFor(other).find(r=>r.combatId===combat.id);
+        if (member && !combat.started) await resumeIceInitiative(other,member);
+      } else if (!ownedEncounter || combat.combatants.size) await combat.update({[path+".-=iceEncounter"]:null,[path+".-=iceInitiativePending"]:null});
       else await combat.delete();
     }
     if (!closing && remaining.length && waitingHere) await resumeIceInitiative(scene,remaining[0]!);
@@ -827,11 +872,26 @@ async function processCommand(command: Command, user: User) {
     }
     return setVisibility(scene,command.action === "publish");
   }
+  if (command.initiative?.phase==="cancel") {
+    const entry=command.initiative;
+    const combat=game.combats?.get(entry.combatId);
+    const row=entry.rowId && combat?.combatants.get(entry.rowId);
+    if (combat && row) await cancelEntry(combat,row,entry,user);
+    return;
+  }
   if (!linksFor(scene)) throw Error("NET scene or player is unavailable.");
   if (command.action === "join" || command.action==="joinStealth") {
     await join(scene,user,command);
+    if (command.initiative?.phase==="prepare") return;
     const run=runnersFor(scene).find(member=>!member.resident && member.bodyUuid===command.bodyUuid);
     const avatar=run && scene.tokens.get(run.avatarId);
+    // Movement or deletion during the scene write can precede membership indexing.
+    if (run?.accessPointUuid && !run.exiting) {
+      const body=bodyFor(scene,run.bodyUuid);
+      const point=body?.parent?.tokens.get(run.accessPointUuid.split(".").at(-1)!);
+      if (!body || !point || outsideAccessRange(body,point))
+        return startUnsafeExit(scene,run,"The access point was lost during Jack In.");
+    }
     if(run && avatar && mapFor(scene)) {
       const actor=bodyFor(scene,run.bodyUuid)?.actor;
       if(actor)await offerEntry(scene,run,actor).catch(console.error);
@@ -877,6 +937,8 @@ async function processCommand(command: Command, user: User) {
       return;
     }
   }
+  if (command.missing && (!user.isGM || command.action!=="cancelExchange" || !command.messageId || message))
+    throw Error("Only the GM can dismiss a missing card. Refresh NETTools.");
   const demon=(command.action==="defend" || command.action==="cancelExchange") && command.runId?.startsWith("demon-")
     ? scene.tokens.find(t=>demonId(t)===command.runId && String(t.actor?.type)==="demon") : undefined;
   const current = demon ? demonContext(demon,game.user!).run : runnersFor(scene).find(member=>member.id===command.runId);
@@ -888,7 +950,7 @@ async function processCommand(command: Command, user: User) {
     return revealPathfinder(scene,run,command);
   }
   if (command.action === "watch" || command.action === "leaveWatch") {
-    if (runnersFor(scene).some(member=>member.userId===user.id)) throw Error("Use View NET or View Body while connected.");
+    if (runnersFor(scene).some(member=>member.userId===user.id)) throw Error("Use View NET or View Meatspace while connected.");
     if (command.action === "watch") {
       if (!user.isGM) {
         const physical=physicalScene(scene);
@@ -921,6 +983,16 @@ async function processCommand(command: Command, user: User) {
     return;
   }
   if (command.action === "defend" || command.action === "cancelExchange") {
+    if (command.missing) {
+      const scouts=run.session?.pendingScouts;
+      if (scouts?.some(row=>row.messageId===command.messageId))
+        return saveChecked(scene,sessionUpdate(scene,run,{...run.session!,pendingScouts:scouts.filter(row=>row.messageId!==command.messageId)}));
+      const avatar=scene.tokens.get(run.avatarId);
+      if (avatar && foundry.utils.getProperty(avatar,path+".unsafeExit.pending.messageId")===command.messageId) {
+        if (!await nextExitHit(scene,run,command.messageId)) await leaveRun(scene,run);
+        return;
+      }
+    }
     if(!demon)await expireEntry(scene,run);
     const iceResult=!demon && await resolveIceCheck(scene,run,command.messageId,user,command.action==="cancelExchange",damage ? undefined : command.rollOptions,damage);
     if (iceResult) {
@@ -938,7 +1010,7 @@ async function processCommand(command: Command, user: User) {
     if (!exchange || exchange.messageId!==command.messageId) throw Error("This NET attack is no longer pending.");
     if (command.action==="cancelExchange") {
       if (!user.isGM) throw Error("Only a GM can cancel the attack.");
-      await scene.update(sessionUpdate(scene,run,{...run.session!,exchange:null}));
+      await saveChecked(scene,sessionUpdate(scene,run,{...run.session!,exchange:null}));
       await finishExchange(exchange,"cancelled");
       return;
     }
@@ -1067,7 +1139,7 @@ async function processCommand(command: Command, user: User) {
   await spend(combat, row, body.actor, async () => {
     if (command.total! <= password.dv) return;
     await setObstacleOpen(scene, true);
-    try { await scene.update({[runPath + ".opened"]: true}); }
+    try { verifyTurn(scene,run,command); await saveChecked(scene,{[runPath + ".opened"]: true}); }
     catch (error) { await setObstacleOpen(scene, false); throw error; }
   });
 }
@@ -1107,6 +1179,37 @@ export async function netDamageAction(scene:Scene,runId:string,messageId:string,
     turnKey:"",bodyUuid:null,accessPointUuid:null,total:null});
 }
 
+// A deleted message must never cause a replay. Check live IDs again on the active GM.
+export function missingCards(scene:Scene) {
+  const cards:{label:string;dismiss:()=>Promise<void>}[]=[];
+  if (!game.user?.isGM || !game.messages) return cards;
+  function add(runId:string,name:string,kind:string,id:unknown) {
+    if (typeof id!=="string" || !id || game.messages?.get(id)) return;
+    cards.push({label:name+" · "+kind,dismiss:()=>sendCommand({sceneId:scene.id!,runId,messageId:id,
+      action:"cancelExchange",missing:true,turnKey:"",bodyUuid:null,accessPointUuid:null,total:null})});
+  }
+  const runs=runnersFor(scene);
+  for (const run of runs) {
+    const avatar=scene.tokens.get(run.avatarId);
+    const name=avatar?.name ?? run.id;
+    add(run.id,name,"Attack",run.session?.exchange?.messageId);
+    add(run.id,name,"Cloak",avatar && foundry.utils.getProperty(avatar,path+".iceStealthCheck.messageId"));
+    add(run.id,name,"Unsafe exit hit",avatar && foundry.utils.getProperty(avatar,path+".unsafeExit.pending.messageId"));
+    for (const scout of run.session?.pendingScouts ?? []) add(run.id,name,"Pathfinder",scout.messageId);
+  }
+  const demons=foundry.utils.getProperty(scene,path+".demonSessions") as Record<string,{exchange?:{messageId:string}}>|undefined;
+  for (const [id,session] of Object.entries(demons ?? {})) {
+    const demon=scene.tokens.get(id);
+    if (demon && session.exchange) add(demonId(demon),demon.name,"Demon",session.exchange.messageId);
+  }
+  if (!runs.length) return cards;
+  for (const token of scene.tokens) {
+    const ice=foundry.utils.getProperty(token,path+".iceEngagement") as {runId:string;pending?:{messageId:string}}|undefined;
+    if (ice?.pending && runs.some(run=>run.id===ice.runId)) add(ice.runId,token.name,"Black ICE",ice.pending.messageId);
+  }
+  return cards;
+}
+
 export async function respondToNetAttack(scene:Scene,runId:string,messageId:string,cancel:boolean) {
   const message=game.messages?.get(messageId);
   const exchange=message && foundry.utils.getProperty(message,path+".exchange") as
@@ -1129,7 +1232,7 @@ function canActForRunner(run:NetRun,user:User|null|undefined,explicitRun:boolean
 
 function* deviceClaims(token:TokenDocument) {
   if (!token.parent || isAP(token)) return;
-  for (const scene of game.scenes ?? []) {
+  for (const scene of activeScenes()) {
     if (linksFor(scene)?.meatspaceSceneUuid!==token.parent.uuid) continue;
     const runs=runnersFor(scene);
     const claims=(runs[0]?.session?.nodeControls ?? []).filter(node=>runs.some(run=>run.id===node.owner));
@@ -1218,6 +1321,16 @@ export async function runCommand(scene: Scene, action: Command["action"], body?:
     if (!options) return false as const;
     command.rollOptions=options;
   }
+  if ((action==="join" || action==="joinStealth") && combat && body && needsInitiative(combat,body)) {
+    command.initiative={phase:"prepare",combatId:combat.id!,id:foundry.utils.randomID()};
+    const controller=controllerFor(body,game.user!);
+    await sendCommand(command);
+    if (controller.id!==game.user?.id) {
+      ui.notifications?.info("Waiting for "+controller.name+" to roll initiative.");
+      return false as const;
+    }
+    return promptJackInitiative(command);
+  }
   if (action !== "backdoor") return sendCommand(command);
   if (run && mapFor(scene) && !passwordInfo(scene)) {
     const room=avatarRoom(scene,run);
@@ -1270,7 +1383,7 @@ function releaseDemon(token:TokenDocument){
 function disconnectDisabledDeck(item?:Item) {
   if(!game.user?.isActiveGM)return;
   if(item && (!item.actor || currentDeck(item.actor)?.id!==item.id || !deckDisabled(item.actor)))return;
-  for(const scene of game.scenes ?? [])for(const run of runnersFor(scene)){
+  for(const scene of activeScenes())for(const run of runnersFor(scene)){
     if(run.exiting)continue;
     const actor=bodyFor(scene,run.bodyUuid)?.actor;
     if(!actor || (item ? actor.uuid!==item.actor?.uuid : !deckDisabled(actor)))continue;
@@ -1304,7 +1417,15 @@ export function registerRun() {
   });
   Hooks.on("deleteToken",token=>{
     const scene=token.parent;
-    if (game.user?.isActiveGM) for (const net of game.scenes ?? []) {
+    if (game.user?.isActiveGM) for (const net of new Set([...tokenScenes(token.uuid),...(scene ? [scene] : [])])) {
+      for (const member of runnersFor(net)) {
+        if (!member.exiting && member.accessPointUuid===token.uuid)
+          void onGMQueue(async()=>{
+            const current=runFor(net,member.id);
+            if (current && !current.exiting && current.accessPointUuid===token.uuid)
+              await startUnsafeExit(net,current,"The connected access point was removed.");
+          },sceneResources(net)).catch(console.error);
+      }
       const exiting=runnersFor(net).find(member=>member.exiting && !member.resident &&
         (member.bodyUuid===token.uuid || net===scene && member.avatarId===token.id));
       if (!exiting) continue;
@@ -1334,14 +1455,14 @@ export function registerRun() {
       changes.x===undefined && changes.y===undefined && changes.elevation===undefined) return;
     const avatarRun=runnersFor(token.parent).find(r=>r.avatarId===token.id);
     if(avatarRun)void onGMQueue(()=>expireEntry(token.parent!,avatarRun),sceneResources(token.parent)).catch(console.error);
-    for (const scene of game.scenes ?? []) {
+    for (const scene of tokenScenes(token.uuid)) {
       if (linksFor(scene)?.meatspaceSceneUuid!==token.parent.uuid) continue;
       for (const run of runnersFor(scene)) {
         if(token.uuid===run.bodyUuid)void onGMQueue(()=>expireEntry(scene,run),sceneResources(scene)).catch(console.error);
         if (run.exiting || !run.accessPointUuid || token.uuid!==run.bodyUuid && token.uuid!==run.accessPointUuid) continue;
         const body=bodyFor(scene,run.bodyUuid);
-        const point=token.parent.tokens.find(doc=>doc.uuid===run.accessPointUuid);
-        if (!body || !point || !outsideAccessRange(body,point)) continue;
+        const point=token.parent.tokens.get(run.accessPointUuid.split(".").at(-1)!);
+        if (!body || point && !outsideAccessRange(body,point)) continue;
         void onGMQueue(async()=>{
           const current=runnersFor(scene).find(member=>member.id===run.id);
           if (current && !current.exiting) await startUnsafeExit(scene,current,"The runner moved out of access point range.");

@@ -1,3 +1,4 @@
+import {saveChecked} from "./persistence.js";
 export type NetRollOptions = {modifier:number; luck:number; adjustments?:RollTerm[]};
 export type NetRoll = {total:number; breakdown:string; html?:string; diceJSON?:string[]; rollerId?:string};
 export type NetDamageRoll = NetRoll & {label:string;formula:string;d6Faces?:number[]};
@@ -32,10 +33,10 @@ export async function withNetLuck<T>(actor:Actor|null|undefined, luck:number, ac
   if (!luck) return action();
   const available=availableLuck(actor);
   if (!actor || luck>available) throw Error("The roller does not have enough Luck.");
-  await actor.update({[luckPath]:available-luck} as Record<string,unknown>);
+  await saveChecked(actor,{[luckPath]:available-luck});
   try { return await action(); }
   catch (error) {
-    await actor.update({[luckPath]:available} as Record<string,unknown>);
+    if (Number(foundry.utils.getProperty(actor,luckPath))===available-luck) await saveChecked(actor,{[luckPath]:available});
     throw error;
   }
 }

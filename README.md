@@ -42,7 +42,7 @@ Drag a Security Camera from **Actors > NETTools > Cameras** onto the Meatspace s
 
 Open a native NET Architecture item and click **Edit NET Architecture**. A GM can also choose **Edit** on a linked NetArch card.
 
-**Architecture** opens first. Switch to **Defenders** for Owners and Demons or **Configuration** for network identity, music, scene artwork and Pathfinder. Edits stay in the draft as you switch tabs. A dot beside the name marks unsaved changes. **Save** applies all tabs together.
+**Architecture** opens first. Switch to **Defenders / Watchers** for Owners and Demons or **Configuration** for network identity, music, scene artwork and Pathfinder. Edits stay in the draft as you switch tabs. A dot beside the name marks unsaved changes. **Save** applies all tabs together.
 
 Under **Network Identity**, set a player-facing **Public Name**. The GM dashboard keeps the original item name. The NetArch item icon and public name appear above NET Actions and in the welcome terminal. Existing custom logos remain until you choose an icon in the editor header. This updates the logo immediately and leaves Root artwork unchanged. On Jack In, a nonblank **Welcome Message** opens a private terminal for the runner. These settings take effect on Save without rebuilding the map.
 
@@ -59,7 +59,7 @@ NET music uses Foundry’s playlist order and per-track Repeat and volume settin
 - For a Control Node, **Link to Token** lists eligible tokens on the linked Meatspace scene. Access Points are excluded. Replace any saved Access Point link or choose **None** for an unlinked node. On a GM-managed NetArch, taking control grants the player **Owner** on the token's base actor. This can affect every token using that actor. Use a separate actor for each independently controlled device.
 - Losing the last node for an actor or jacking out for any reason restores the player's previous permission. Unsafe Jack Out releases all of the runner's nodes immediately, even while Black ICE damage is pending. Existing owners keep their access. A Demon takeover releases the player's grant without assigning a new player.
 - Select a floor and click **Add floor** to continue its path or **Add branch** to fork there. Native items record only a floor number and a branch letter, so NETTools infers the initial connections when opening an existing item. The Root follows the deepest endpoint (the highest floor number). Open **Floor options** (⋯) to remove the selected floor or choose **Set as Root** when endpoints tie. The Root leaves all three object slots available.
-- Use **Catalog** to manage reusable types. Choose a named Black ICE or create a custom Black ICE type. Add new Demons through **Defenders > Demons**. Existing Demon floor objects use the catalog's stats.
+- Use **Catalog** to manage reusable types. Choose a named Black ICE or create a custom Black ICE type. Add new Demons through **Defenders / Watchers > Demons**. Existing Demon floor objects use the catalog's stats.
 - **Add custom object** creates a reusable type. Its **Type label** appears in the object picker. For each extra property, choose **Placed object** to enter its value in the NetArch editor, or **Catalog type** to provide one fixed value shared by that type.
 - To make a custom Black ICE, select **Black ICE** as its **Item type** and link a world Actor for its artwork and PER, SPD, ATK, DEF, and REZ. Choose **Anti-Personnel** for brain damage or **Anti-Program** for REZ damage. Damage accepts a number or dice such as `2d6+1` and can be left blank for effect-only attacks.
 - Use **Add effect** to combine effects on a hit. Select any of the ten character stats for a shared rolled modifier, or add separate effects for different amounts or durations. You can also modify NET checks while the ICE is rezzed, change the runner's next-turn NET Actions, block deeper movement or safe jack-out, derez or destroy programs, ignite the runner, force unsafe jack-out, or add instructions for the GM. Anti-Program also offers destruction at zero REZ.
@@ -98,13 +98,15 @@ Pneuma's NETTools is unofficial content provided under the [Homebrew Content Pol
 
 ## Jack In and shared initiative
 
-Equip a working cyberdeck and select a NET role on the runner's sheet. If a meatspace encounter is running, add the body token to initiative. On the runner's turn, right-click the body or a reachable access point and choose **Jack In**. Players can also use the dashboard. A runner without Virtuality loses meatspace vision while connected.
+Equip a working cyberdeck and select a NET role on the runner's sheet. Right-click the body or a reachable access point and choose **Jack In**. Players can also use the dashboard. A runner without Virtuality loses meatspace vision while connected.
+
+During an ongoing Meatspace encounter, runners already in initiative must wait for their turn. For a new combatant, NETTools adds the body and opens the player's initiative dialog with Luck and modifiers. Rolling completes Jack In without interrupting the current turn. The entry cost applies on the runner's first turn. Canceling removes the unrolled entry. After Jack Out, the body stays in the Meatspace encounter.
 
 - **Jack In** costs one NET Action. On a generated map, a regular entry outside combat sends each eligible runner a private **Roll Initiative** button in chat. Each card works only for that connection.
-- **Jack In (Stealth)** costs two NET Actions when **Allow Stealth Netrunning** is enabled. Beat every Watcher's Interface result to enter undetected. Resolve Black ICE detection checks from chat. Taking control of a node breaks stealth.
+- **Jack In (Stealth)** costs two NET Actions when **Allow Stealth Netrunning** is enabled. Beat every Watcher's Interface result to enter undetected. Resolve Black ICE detection checks from chat. Taking control of a node, using Zap or making a program attack breaks stealth, even if the attack misses.
 - In Meatspace the **NetSpace** shortcut appears for everyone after a linked Access Point is revealed. Private AP locations stay private. Hover over the shortcut when several architectures are revealed, then choose an architecture and an action.
 - The shortcut returns connected runners to their avatars. Other users can spectate an active player run when spectators are allowed. Otherwise, select a runner to **Jack In** normally or in stealth if enabled. Disabled Jack In options show the reason in the menu. Architectures requiring an Access Point still require entry at the AP. In NetSpace, **MeatSpace** returns to the linked scene without disconnecting.
-- **View NetSpace** and **View Body** switch views without moving the body or resetting the turn. Spectators can use **View** during a run. They see the explored architecture without controlling a runner.
+- **View NetSpace** and **View Meatspace** switch views without moving the body or resetting the turn. Spectators can use **View** during a run. They see the explored architecture without controlling a runner.
 - Player netrunners and spectators share floors and NET objects discovered by exploration or Pathfinder. Entering a floor reveals its passage arrows. Each runner sees their own current floor highlighted. Discoveries remain until the last player disconnects.
 - As GM, select a single invading runner’s avatar to preview the shared map with that runner’s floor highlighted. Deselect it or select a defender to see the whole architecture. Previewing a runner does not change anyone’s permissions.
 - Multiple runners can connect from different APs, including several controlled by one user. Select a runner's body or avatar to choose its connection. Each linked world actor can connect once. Separate unlinked NPC tokens can connect independently. When the GM jacks in a player's character, the assigned player with ownership or the sole player owner controls the run.
@@ -117,7 +119,9 @@ Save older NetArchs and rebuild their scenes once to give generated floors and t
 
 ## Running an architecture
 
-**Unsafe Jack Out** is available from the avatar's Movement menu, the body menu and the dashboard. It asks for confirmation, costs no NET Actions and bypasses restrictions on safe exit. Moving the body or its original access point beyond connection range forces the same exit without confirmation. The default range is 6 m/yd. Range Upgrade increases it to 8. The Kirama Training Deck takes precedence and limits it to 2. The GM can adjust these gear values in the catalog. Direct connections have no AP to monitor.
+**Unsafe Jack Out** is available from the avatar's Movement menu, the body menu and the dashboard. It asks for confirmation, costs no NET Actions and bypasses restrictions on safe exit. Moving the body or its original access point beyond connection range, or deleting that access point, forces the same exit without confirmation. The default range is 6 m/yd. Range Upgrade increases it to 8. The Kirama Training Deck takes precedence and limits it to 2. The GM can adjust these gear values in the catalog. Direct connections have no AP to monitor.
+
+If a pending card is deleted, the GM can open the NETTools dashboard and choose **Review missing card** on the linked architecture. Check HP, REZ and effects before dismissing it. This clears only that pending step, leaves spent actions unchanged and continues any unsafe exit. For a damage card interrupted during application, use **Close after GM review** on the card.
 
 Resolve outstanding checks and the exit cards for each encountered, surviving Black ICE before the runner disconnects. Evaded, undetected ICE do not count. DeckKRASH triggers an unsafe exit on effect application. KRASH Barrier protects against program-forced exits. Range loss, voluntary unsafe exits and EMP disablement bypass KRASH Barrier. CombatTools disabling the connected deck forces an unsafe exit even on a Kirama Entry or Advanced deck.
 
@@ -152,7 +156,7 @@ Architecture Black ICE checks Speed on encounter, pursues its target and attacks
 
 ## NetArch owners
 
-In the NetArch editor, search by name, folder, or actor ID under **Defenders > NetArch Owners**. Select a result and click **Add Owner**, or drag the actor onto the list. Click **Save**, then **Rebuild NetSpace Scene** to apply roster changes. Removing an assignment leaves the actor and manually placed token intact. Previous single-token assignments migrate automatically.
+In the NetArch editor, search by name, folder, or actor ID under **Defenders / Watchers > NetArch Owners**. Select a result and click **Add Owner**, or drag the actor onto the list. Click **Save**, then **Rebuild NetSpace Scene** to apply roster changes. Removing an assignment leaves the actor and manually placed token intact. Previous single-token assignments migrate automatically.
 
 Owners see all floors, Root and passages. Their movement and Pathfinder discoveries never reveal floors to intruders. Owners can cross Passwalls without using Backdoor. The Password stays locked for intruders. Native Black ICE ignores owners. Players can direct their Black ICE against owners, and waiting player Black ICE can ambush them.
 
@@ -161,7 +165,7 @@ Owners see all floors, Root and passages. Their movement and Pathfinder discover
 
 ## Demons
 
-In the NetArch editor, choose a world Demon actor in **Defenders > Demons** and click **Add Demon**. New Demons start on the Root floor. Change the starting floor in the roster or use the trash button to remove an entry. Click **Save**, then **Rebuild NetSpace Scene** to place independent tokens on the linked NET scene. The GM controls their turns.
+In the NetArch editor, choose a world Demon actor in **Defenders / Watchers > Demons** and click **Add Demon**. New Demons start on the Root floor. Change the starting floor in the roster or use the trash button to remove an entry. Click **Save**, then **Rebuild NetSpace Scene** to place independent tokens on the linked NET scene. The GM controls their turns.
 
 Each group of up to six floors allows one Demon. Branch floors and existing Demon floor objects count toward the limit. Roster entries leave all three object slots free. Removing a starting floor moves its roster entries to Root. If the new limit is exceeded, remove excess Demons or add floors before saving.
 

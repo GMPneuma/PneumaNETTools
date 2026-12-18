@@ -1,3 +1,4 @@
+import {remoteGM,forward} from "./gm-edits.js";
 import { catalogActor, catalogEntryForToken, CUSTOM_ART, isIceEntry, objectCatalog, rootArtwork } from "./architecture-catalog.js";
 import { archiveBackground, archiveBackgrounds, backgroundChoices, meatspaceBackgroundFlag, meatspaceBackgroundSource, systemBackgrounds } from "./architecture-backgrounds.js";
 import { physicalScene } from "./access.js";
@@ -41,10 +42,12 @@ function nativeTile(tile: TileDocument, grid: number) {
 export function architectureScenes(item: Item): Scene[] {
   const scenes = game.scenes?.contents ?? [];
   const native = (item as Item & {scene?: Scene}).scene;
+  const links=new Map(scenes.map(scene=>[scene,linksFor(scene)]));
+  const physical=new Set(Array.from(links.values(),link=>link?.meatspaceSceneUuid));
   return scenes.filter(scene => {
-    const assigned = linksFor(scene)?.architectureUuid ?? get(scene, scope+"sourceArchitecture");
+    const assigned = links.get(scene)?.architectureUuid ?? get(scene, scope+"sourceArchitecture");
     if (typeof assigned === "string") return assigned === item.uuid;
-    if (scenes.some(net => linksFor(net)?.meatspaceSceneUuid === scene.uuid)) return false;
+    if (physical.has(scene.uuid)) return false;
     if (native?.id === scene.id) return true;
     // Recover stock-generated world-item scenes from before a persistent source link existed.
     return !item.parent && !item.pack && (scene.name === item.name || scene.name === item.name+" (animated)") &&
@@ -307,6 +310,8 @@ export async function rebuildScene(scene: Scene, item: Item, revision: string, p
         [scope+"sourceArchitecture"]:item.uuid,[scope+"builtRevision"]:revision,[scope+"builtLayout"]:buildLayout(item.uuid,draft),[scope+"fullyExplored"]:true,
         [scope+"ownerActorIds"]:draft.ownerActorIds,
         [scope+"runMap"]:{rooms:mappedRooms,entryId,rootFloorId:root?.floorId,floorColor},[scope+"rebuildCleanup"]:cleanup});
+      if (get(scene,scope+"builtRevision")!==revision || get(scene,scope+"rebuildCleanup.revision")!==revision)
+        throw Error("Foundry did not publish the replacement NET map.");
     } catch (error) {
       if (regionUpdatesStarted) await regionDocuments.updateEmbeddedDocuments("Region",previousRegionShapes);
       if (createdRegions.length) await scene.deleteEmbeddedDocuments("Region",createdRegions.map(region=>region.id!));
@@ -419,6 +424,11 @@ export async function migrateNetOwners(scene:Scene,item:Item) {
   await scene.update({[scope+"ownerActorIds"]:ids,[scope+"-=ownerTokenId"]:null});
 }
 
+export function generateScene(scene:Scene,item:Item) {
+  if (remoteGM()) return forward({kind:"build",scene:scene.uuid,item:item.uuid});
+  return onGMQueue(()=>rebuildScene(scene,item,foundry.utils.randomID()),[item.uuid,...sceneResources(scene)]);
+}
+
 export function registerSceneRebuilds() {
   Hooks.once("setup", () => {
     // RED dispatches both Generate Map buttons through the NetArch item subclass.
@@ -428,10 +438,7 @@ export function registerSceneRebuilds() {
     // The replacement pass removes only generated documents and preserves GM decorations.
     prototype._removeAllTiles = async function() {};
     prototype._addTilesToScene = async function(this: Item & {scene:Scene}) {
-      const revision = foundry.utils.randomID();
-      const build = () => rebuildScene(this.scene,this,revision);
-      if (game.user?.isActiveGM) await onGMQueue(build,[this.uuid,...sceneResources(this.scene)]);
-      else await build();
+      await generateScene(this.scene,this);
     };
   });
   Hooks.on("preCreateScene", (scene, data) => {
@@ -493,5 +500,5 @@ export function registerSceneRebuilds() {
   }
   const recover = () => pending().catch(error => ui.notifications?.error(String(error)));
   Hooks.once("ready", recover);
-  Hooks.on("userConnected", recover);
+  Hooks.on("userConnected",user=>user && !user.isGM ? undefined : recover());
 }

@@ -323,8 +323,12 @@ export async function finishExchange(data:NetExchange,result:ExchangeResult) {
     await message.update({
       content:exchangeContent(data,staged && typeof result==="object" ? {...result,applied:true} : result),["flags."+MODULE_ID+".-=exchange"]:null,["flags."+MODULE_ID+".-=pendingDamage"]:null,
     });
+    if (cardDamage(message) || foundry.utils.getProperty(message,"flags."+MODULE_ID+".exchange")) throw Error("The NET card did not close.");
     if (!staged && typeof result==="object") revealNetContest(message,data,result.defenseRoll);
-  } catch (error) { console.error(MODULE_ID,error); }
+  } catch (error) {
+    console.error(MODULE_ID,error);
+    ui.notifications?.warn("The NET action finished but the chat card could not close. Check HP and REZ before continuing.");
+  }
 }
 
 function scrollNetCard(card: HTMLElement, scroll: HTMLElement) {
@@ -342,9 +346,24 @@ function scrollNetCard(card: HTMLElement, scroll: HTMLElement) {
 export function registerNetExchanges(send:(scene:Scene,runId:string,messageId:string,cancel:boolean)=>Promise<void|false>,
   damageAction?:(scene:Scene,runId:string,messageId:string,roll:boolean,modify:boolean)=>Promise<void|false>) {
   const pendingScroll = new WeakMap<ChatMessage, {expires: number; logs: WeakSet<HTMLElement>}>();
+  // Render may precede create/update in the same task. Hold detached roots only
+  // until that task ends, and schedule layout only for a new or changed card.
+  const detached=new WeakMap<ChatMessage,HTMLElement[]>();
+  function schedule(message:ChatMessage,html:HTMLElement) {
+    requestAnimationFrame(()=>{
+      const pending=pendingScroll.get(message);
+      if (!pending || pending.expires<performance.now() || !html.getClientRects().length) return;
+      const scroll=html.parentElement?.closest(".chat-log")?.closest<HTMLElement>(".chat-scroll");
+      if (!scroll?.clientHeight || pending.logs.has(scroll)) return;
+      pending.logs.add(scroll);
+      scrollNetCard(html,scroll);
+    });
+  }
   const trackCard = (message: ChatMessage) => {
-    if (foundry.utils.getProperty(message, `flags.${MODULE_ID}.space`) === "netspace")
-      pendingScroll.set(message, {expires: performance.now() + 5000, logs: new WeakSet()});
+    if (foundry.utils.getProperty(message, `flags.${MODULE_ID}.space`) !== "netspace") return;
+    pendingScroll.set(message, {expires: performance.now() + 5000, logs: new WeakSet()});
+    for (const html of detached.get(message) ?? []) schedule(message,html);
+    detached.delete(message);
   };
   Hooks.on("createChatMessage", trackCard);
   Hooks.on("updateChatMessage", (message, changes) => {
@@ -355,6 +374,7 @@ export function registerNetExchanges(send:(scene:Scene,runId:string,messageId:st
       {sceneId:string;runId:string;defender:string|null;speed?:boolean;stealth?:boolean;automaticDefense?:boolean} | undefined;
     const user=game.user;
     const scene=flag && game.scenes?.get(flag.sceneId);
+    if (!flag && !foundry.utils.getProperty(message,"flags."+MODULE_ID)) return;
     const root=html.querySelector(".pnt-net-exchange");
     if (!root && (foundry.utils.getProperty(message,"flags."+MODULE_ID+".space")==="netspace" ||
       foundry.utils.getProperty(message,"flags."+MODULE_ID+".scan"))) hideRollFormulas(html);
@@ -362,15 +382,16 @@ export function registerNetExchanges(send:(scene:Scene,runId:string,messageId:st
     root.querySelectorAll(".pnt-net-action,.pnt-net-exchange-actions,[data-pnt-action-section],[data-pneuma-opposed-control]").forEach(node=>node.remove());
     if (message.visible===false || message.isContentVisible===false || (message.blind && !user?.isGM)) return;
     html.classList.add("pneuma-combat-message");
-    // The render hook receives detached HTML. Scroll the log after Foundry mounts the card.
-    requestAnimationFrame(() => {
-      const pending = pendingScroll.get(message);
-      if (!pending || pending.expires < performance.now() || !html.getClientRects().length) return;
-      const scroll = html.parentElement?.closest(".chat-log")?.closest<HTMLElement>(".chat-scroll");
-      if (!scroll?.clientHeight || pending.logs.has(scroll)) return;
-      pending.logs.add(scroll);
-      scrollNetCard(html, scroll);
-    });
+    const tracked=pendingScroll.get(message);
+    if (tracked && tracked.expires>=performance.now()) schedule(message,html);
+    else {
+      const roots=detached.get(message);
+      if (roots) roots.push(html);
+      else {
+        detached.set(message,[html]);
+        queueMicrotask(()=>detached.delete(message));
+      }
+    }
     if (!flag || !user || !scene) return;
     const target=flag.defender && fromUuidSync(flag.defender);
     const ownsTarget=user.isGM || target instanceof Actor && target.testUserPermission(user,"OWNER");

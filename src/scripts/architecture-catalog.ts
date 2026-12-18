@@ -1,3 +1,4 @@
+import {saveSetting} from "./gm-edits.js";
 import { bundledActorId } from "./bundled-net-actors.js";
 import {validateIceProfile, type IceAttackProfile} from "./ice-attack-profile.js";
 
@@ -90,15 +91,20 @@ export function isIceEntry(entry: CatalogEntry) {
 }
 
 export function catalogActor(entry: CatalogEntry) {
-  if (entry.actorUuid) return game.actors?.find(actor => actor.uuid === entry.actorUuid && String(actor.type) === "blackIce");
+  if (entry.actorUuid) {
+    const actor=game.actors?.get?.(entry.actorUuid.split(".")[1]!) ?? game.actors?.find(row=>row.uuid===entry.actorUuid);
+    return actor?.uuid===entry.actorUuid && String(actor.type)==="blackIce" ? actor : undefined;
+  }
   if (entry.id.startsWith("ice-")) return bundledBlackIceActors().get(entry.id);
 }
 
-function bundledBlackIceActors() {
+function bundledBlackIceActors(byUuid?:Map<string,Actor>) {
   const actors = new Map<string, Actor>();
   for (const actor of game.actors ?? []) {
+    if (String(actor.type)!=="blackIce") continue;
+    byUuid?.set(actor.uuid,actor);
     const id = bundledActorId(actor);
-    if (id?.startsWith("ice-") && String(actor.type) === "blackIce") actors.set(id, actor);
+    if (id?.startsWith("ice-")) actors.set(id, actor);
   }
   return actors;
 }
@@ -108,7 +114,7 @@ export function catalogEntryForToken(token: TokenDocument) {
   const name = token.name.trim().toLowerCase();
   const matches = objectCatalog().filter(entry=>{
     if (entry.id === "blackice") return false;
-    if (isIceEntry(entry)) return !!token.actorId && catalogActor(entry)?.id===token.actorId;
+    if (isIceEntry(entry)) return !!token.actorId && !!entry.actorUuid && catalogActor(entry)?.id===token.actorId;
     return (type==="container" || type==="demon") &&
       (entry.label.toLowerCase()===name || (entry.art!==CUSTOM_ART && entry.art===token.texture.src));
   });
@@ -168,9 +174,14 @@ function withDefaults(fields: CatalogField[], defaults?: Record<string, string |
   });
 }
 
-export function objectCatalog(): CatalogEntry[] {
+export function passwordKinds() {
+  return new Set(["password",...stored().custom.filter(entry=>entry.template==="password").map(entry=>entry.id)]);
+}
+
+export function objectCatalog(artwork=true): CatalogEntry[] {
   const data = stored();
-  const bundled = typeof game === "undefined" ? undefined : bundledBlackIceActors();
+  const byUuid=new Map<string,Actor>();
+  const bundled = !artwork || typeof game === "undefined" ? undefined : bundledBlackIceActors(byUuid);
   const entries = structuredClone([
     ...DEFAULT_OBJECTS.map(entry => {
       const change = data.overrides[entry.id];
@@ -180,7 +191,7 @@ export function objectCatalog(): CatalogEntry[] {
     ...data.custom,
   ]);
   for (const entry of entries) {
-    if (isIceEntry(entry)) entry.art = catalogActor(entry)?.img || CUSTOM_ART;
+    if (artwork && isIceEntry(entry)) entry.art = byUuid.get(entry.actorUuid ?? "")?.img || CUSTOM_ART;
     if (entry.group !== "Custom") continue;
     // Unscoped custom fields in older worlds contained editable placement values.
     for (const field of entry.fields) {
@@ -326,5 +337,5 @@ export async function saveObjectCatalog(entries: CatalogEntry[], rootArt: string
     }
     next.custom.push(custom);
   }
-  return game.settings!.set(moduleId, key, next);
+  return saveSetting(key,next,JSON.stringify(game.settings!.get(moduleId,key)));
 }

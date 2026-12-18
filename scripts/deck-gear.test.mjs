@@ -173,3 +173,20 @@ test("ICE effects require a matching active program and owner, with per-run grow
   token.flags[native].sourceCyberdeckId="other";
   assert.equal(iceProfileForDeck(token,base),base);
 });
+
+test("active GM handoff rediscovers disconnected synthetic Backup Drives",async()=>{
+  const {actor,deck,program,programs,combat,hooks}=fixture("deck","Backup Drive");
+  registerRecovery();
+  await saveDestroyed(actor,program("Armor"));
+  programs.length=0;
+  game.actors=list();
+  game.scenes=list({tokens:list({actorLink:false,actor})});
+  game.user.isActiveGM=false;
+  hooks.userConnected({isGM:true});
+  game.user.isActiveGM=true;
+  hooks.userConnected({isGM:true});
+  hooks.deleteCombat(combat);
+  await onGMQueue(async()=>{});
+  assert.equal(programs.length,1);
+  assert.equal(deck.flags[id].recovery.length,0);
+});

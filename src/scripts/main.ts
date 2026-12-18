@@ -1,3 +1,4 @@
+import {registerRunIndex} from "./run-index.js";
 import { registerNetworkMusic } from "./network-music.js";
 import {registerEntryCards} from "./deck-actions.js";
 import {registerRecovery} from "./deck-recovery.js";
@@ -31,6 +32,7 @@ import { ensureBundledNetActors } from "./bundled-net-actors.js";
 Hooks.once("init", () => {
   const module = game.modules?.get(MODULE_ID);
   if (module) Object.assign(module, {api: {deckHardened,netArchScanner:netArchScannerApi(), getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, withReplacedDeviceLinks, withDeviceControlTransaction:(apply:()=>Promise<void>)=>onGMQueue(apply), getNetActionReadout, claimsTokenHud}});
+  registerRunIndex();
   registerNetArchScanner();
   registerEntryCards();
   registerGear();
@@ -95,7 +97,7 @@ Hooks.once("setup", () => {
 
 const migrateViews = () => { void migratePublicViews().catch(error=>ui.notifications?.error(String(error))); };
 Hooks.once("ready", migrateViews);
-Hooks.on("userConnected", migrateViews);
+Hooks.on("userConnected",user=>{if(user.isGM) migrateViews();});
 
 Hooks.once("ready",()=>void readyNetArchScanner().catch(error=>ui.notifications?.error(String(error))));
 const provisionNetActors = () => void ensureBundledNetActors().catch(error => ui.notifications?.error(String(error)));
