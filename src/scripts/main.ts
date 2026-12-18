@@ -30,6 +30,14 @@ import { registerBlackICE } from "./black-ice.js";
 import { ensureBundledNetActors } from "./bundled-net-actors.js";
 
 Hooks.once("init", () => {
+  // RED has already applied passive and default-on bonuses when it asks for
+  // situational modifiers. Override only the inherited initiative dialog.
+  // Both modules can be enabled together or used independently.
+  void import(foundry.utils.getRoute("systems/cyberpunk-red-core/modules/rolls/cpr-rolls.js")).then(({CPRInitiative})=>{
+    const proto=CPRInitiative?.prototype;
+    if (proto && !Object.hasOwn(proto,"handleRollDialog"))
+      Object.defineProperty(proto,"handleRollDialog",{configurable:true,writable:true,value:async()=>true});
+  }).catch(error=>console.error("Automatic initiative unavailable",error));
   const module = game.modules?.get(MODULE_ID);
   if (module) Object.assign(module, {api: {deckHardened,netArchScanner:netArchScannerApi(), getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, withReplacedDeviceLinks, withDeviceControlTransaction:(apply:()=>Promise<void>)=>onGMQueue(apply), getNetActionReadout, claimsTokenHud}});
   registerRunIndex();

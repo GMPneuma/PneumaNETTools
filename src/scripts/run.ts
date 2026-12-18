@@ -18,7 +18,7 @@ import { activeProgram, changeProgram, installedPrograms, promptInterfaceRoll, r
 import { controlDeviceUuidSync, revealPathfinder } from "./net-session.js";
 import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, linkedDeviceNodes, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
 import { netRollOptions, withNetLuck, rollNetInitiative } from "./net-roll.js";
-import {acceptEntry,cancelEntry,enlistBody,needsInitiative,promptJackInitiative} from "./jack-initiative.js";
+import {enlistBody} from "./jack-initiative.js";
 import { isStealthed, netBonus, postStealthCheck, stealthEntry } from "./net-stealth.js";
 import { directIce, nextExitHit, applyExitDamage, beginRegularNetInitiative, cancelIceStealth, enterIceFloor, iceFloorMovementPending, pendingIce, pursuingIce, recheckIceFloor, releaseIce, resolveIceCheck, resumeIceInitiative, unsafeIceExit } from "./black-ice.js";
 import { architectureDiscovered, combatMatchesMeatspace, entryAllowed, availableAccessPoints, interfaceActions as limitFor, linksFor, meatspaceCombat, physicalScene, requiresAccessPoint, stealthNetrunningAllowed } from "./access.js";
@@ -251,7 +251,7 @@ function floorChangeBlock(scene:Scene,run:NetRun,floorId?:string) {
   if (run.exiting) return "Unsafe Jack Out in progress.";
   const combat=run.combatId ? game.combats?.get(run.combatId) : undefined;
   if (combat && !combat.started && foundry.utils.getProperty(combat,initiativePath))
-    return "Roll initiative before changing NET floors.";
+    return "Wait for initiative before changing NET floors.";
   if (run.session?.exchange) return "Resolve the pending NET attack before changing floors.";
   if (iceFloorMovementPending(scene,run,floorId)) return pendingIceMessage;
   if (!run.combatId) return;
@@ -525,7 +525,6 @@ function alreadyConnected(body:TokenDocument,linked=body.actorLink) {
 }
 
 async function join(scene: Scene, requester: User, command: Command) {
-  const finishing=command.initiative?.phase==="finish" ? acceptEntry(command,requester) : undefined;
   const stealth=command.action==="joinStealth";
   if (stealth && !stealthNetrunningAllowed()) throw Error("The GM has disabled Stealth Netrunning.");
   if (!entryAllowed(scene)) throw Error("The GM has closed this architecture to Jack In.");
@@ -553,21 +552,20 @@ async function join(scene: Scene, requester: User, command: Command) {
   if (!entry) throw Error("Rebuild the NetSpace scene before jacking in.");
   const party=partyFor(scene);
   const existing=party?.members[0];
-  // Initiative can move the current combatant's index while the player rolls.
-  if (finishing) command.turnKey=turnKey(game.combats?.get(command.initiative!.combatId));
   const active = verifyTurn(scene, existing ? runnersFor(scene)[0]! : null, command);
   const combat=active ?? (existing?.combatId ? game.combats?.get(existing.combatId) : undefined);
   const waiting=combat?.active && !combat.started && !!foundry.utils.getProperty(combat,initiativePath) &&
     combatMatchesMeatspace(combat,body.parent!);
   if (existing?.combatId && !active && !waiting) throw Error("End the previous encounter's NET run before joining.");
-  const row=combat?.combatants.find(candidate=>candidate.token?.uuid===body.uuid);
-  if (command.initiative?.phase==="prepare") {
-    if (!active) throw Error("The encounter changed. Try Jack In again.");
-    await enlistBody(active,body,command,user,requester);
-    return;
+  const existingRow=combat?.combatants.find(candidate=>candidate.token?.uuid===body.uuid);
+  const enlist=combat && !existingRow && (waiting || !!foundry.utils.getProperty(combat,path+".iceEncounter"));
+  const finishing=active && !existingRow && !enlist ? await enlistBody(active,body) : undefined;
+  const row=existingRow ?? finishing;
+  if (finishing) {
+    // Sorting can shift the acting combatant's index without changing their turn.
+    command.turnKey=turnKey(active);
+    verifyEntry();
   }
-  if (finishing && (!active || row!==finishing)) throw Error("The encounter changed. Try Jack In again.");
-  const enlist=combat && !row && (waiting || !!foundry.utils.getProperty(combat,path+".iceEncounter"));
   if (combat && !row && !enlist) throw Error("The encounter changed. Try Jack In again.");
   const blind = !hasVirtuality(body.actor);
   const options=netRollOptions(stealth ? command.rollOptions : undefined);
@@ -872,17 +870,9 @@ async function processCommand(command: Command, user: User) {
     }
     return setVisibility(scene,command.action === "publish");
   }
-  if (command.initiative?.phase==="cancel") {
-    const entry=command.initiative;
-    const combat=game.combats?.get(entry.combatId);
-    const row=entry.rowId && combat?.combatants.get(entry.rowId);
-    if (combat && row) await cancelEntry(combat,row,entry,user);
-    return;
-  }
   if (!linksFor(scene)) throw Error("NET scene or player is unavailable.");
   if (command.action === "join" || command.action==="joinStealth") {
     await join(scene,user,command);
-    if (command.initiative?.phase==="prepare") return;
     const run=runnersFor(scene).find(member=>!member.resident && member.bodyUuid===command.bodyUuid);
     const avatar=run && scene.tokens.get(run.avatarId);
     // Movement or deletion during the scene write can precede membership indexing.
@@ -897,7 +887,7 @@ async function processCommand(command: Command, user: User) {
       if(actor)await offerEntry(scene,run,actor).catch(console.error);
     }
     const pending=run?.combatId && !game.combats?.get(run.combatId)?.started;
-    if (run && avatar && (command.action==="join" && !run.combatId || pending) && mapFor(scene)) {
+    if (run && avatar && (command.action==="join" && !run.combatId && mapFor(scene) || pending)) {
       try { await beginRegularNetInitiative(scene,run,avatar); }
       catch (error) {
         const current=runnersFor(scene).find(member=>member.id===run.id);
@@ -1320,16 +1310,6 @@ export async function runCommand(scene: Scene, action: Command["action"], body?:
     const options=await promptInterfaceRoll(body.actor,"Jack In (Stealth)");
     if (!options) return false as const;
     command.rollOptions=options;
-  }
-  if ((action==="join" || action==="joinStealth") && combat && body && needsInitiative(combat,body)) {
-    command.initiative={phase:"prepare",combatId:combat.id!,id:foundry.utils.randomID()};
-    const controller=controllerFor(body,game.user!);
-    await sendCommand(command);
-    if (controller.id!==game.user?.id) {
-      ui.notifications?.info("Waiting for "+controller.name+" to roll initiative.");
-      return false as const;
-    }
-    return promptJackInitiative(command);
   }
   if (action !== "backdoor") return sendCommand(command);
   if (run && mapFor(scene) && !passwordInfo(scene)) {

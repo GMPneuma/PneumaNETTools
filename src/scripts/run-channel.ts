@@ -6,7 +6,6 @@ const replyPath = "flags." + MODULE_ID + ".reply";
 
 export interface Command {
   sceneId: string;
-  initiative?:{id:string;combatId:string;phase:"prepare"|"finish"|"cancel";rowId?:string};
   edit?:import("./gm-edits.js").Edit;
   action: "gmEdit" | "demonAction" | "enlistDemon" | "entryBonus" | "smithy" | "allowEntry" | "blockEntry" | "requireAP" | "allowDirectEntry" | "join" | "joinStealth" | "watch" | "leaveWatch" | "out" | "safeOut" | "unsafeOut" | "endRunner" | "grantActions" | "backdoor" | "act" | "defend" | "cancelExchange" | "publish" | "hide" | "linkHere" | "createHere" | "unlink" | "deleteArch" | "revealPathfinder";
   levels?:number;

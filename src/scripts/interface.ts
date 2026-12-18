@@ -1,5 +1,4 @@
 import { networkFor, networkName } from "./network.js";
-import {registerJackInitiative} from "./jack-initiative.js";
 import {smithyOptions} from "./deck-actions.js";
 import { accessPointData, accessPointOptions, ALLOW_STEALTH_NETRUNNING, AP_OUT_OF_RANGE, architectureDiscovered, entryOptions, entryAllowed, eligibleBody, entryBlockReason, NO_AP_SIGHT, requiresAccessPoint, stealthNetrunningAllowed } from "./access.js";
 
@@ -622,11 +621,6 @@ class NetCatalogMenu extends foundry.applications.api.ApplicationV2 {
 }
 
 export function registerInterface() {
-  registerJackInitiative(async command=>{
-    const net=game.scenes?.get(command.sceneId);
-    const runner=net && runnersFor(net).find(member=>member.bodyUuid===command.bodyUuid);
-    if (net && runner) await view(net,runner.avatarId);
-  });
   game.settings!.register(moduleId, ALLOW_STEALTH_NETRUNNING, {
     name: "Allow Stealth Netrunning", hint: "Offer Jack In (Stealth) for two NET Actions. The runner must beat every Watcher's Interface roll to enter undetected.",
     scope: "world", config: true, type: Boolean, default: true, onChange: refreshPanel,

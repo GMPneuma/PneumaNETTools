@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.4 - 2026-12-18
+
+- Roll initiative automatically when a runner joins an active Meatspace encounter. Preserve the current turn and charge the entry cost on the runner's first turn.
+- Replace private Roll Initiative cards with automatic GM rolls for connected runners. Keep existing scores, default bonuses and separate Stealth and defense dialogs.
+
 ## 0.6.3 - 2026-12-18
 
 - Add a missing runner to an active Meatspace encounter and open the player's initiative dialog so they can spend Luck and apply modifiers before Jack In.

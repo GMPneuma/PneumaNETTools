@@ -482,97 +482,15 @@ export async function beginRegularNetInitiative(scene:Scene,run:NetRun,avatar:To
   await startIceEncounter(combat);
 }
 
-const initiativePrompts=new WeakMap<Combat,Set<string>>();
-const rollingInitiative=new WeakSet<Combat>();
-// Recover existing private prompts once after reload. New prompts use direct IDs.
-const promptIds=new WeakMap<Combat,Map<string,string>>();
-let indexedHistory:typeof game.messages;
-function promptKey(runId:string){return game.user?.id+"."+runId;}
-function rememberPrompt(combat:Combat,runId:string,id:string){
-  const ids=promptIds.get(combat) ?? new Map<string,string>();
-  ids.set(promptKey(runId),id);
-  promptIds.set(combat,ids);
-}
-function hasPrompt(combat:Combat,runId:string){
-  const history=game.messages;
-  if (!history) return false;
-  if (indexedHistory!==history) {
-    indexedHistory=history;
-    for (const message of history.values()) {
-      const id=get(message,scope+"initiativeRequest");
-      if (typeof id!=="string" || message.author?.id!==game.user?.id) continue;
-      const owner=game.combats?.get(id);
-      const run=get(message,scope+"initiativeRun");
-      if (owner && !owner.started && typeof run==="string" && message.id) rememberPrompt(owner,run,message.id);
-    }
-  }
-  const id=promptIds.get(combat)?.get(promptKey(runId));
-  return !!id && !!history.get(id);
-}
-
-function pendingInitiative(combat:Combat,runId:string) {
-  if (combat.started || !get(combat,initiativePath)) return [];
-  const owned=Array.from(combatScenes(combat.id)).flatMap(scene=>runnersFor(scene)).filter(run=>run.id===runId && run.combatId===combat.id && run.userId===game.user?.id);
-  return combat.combatants.filter(row=>row.isOwner && row.initiative==null && owned.some(run=>run.combatantId===row.id));
-}
-
-async function promptIceInitiative(combat:Combat) {
-  const userId=game.user?.id;
-  if (!userId || !combat.id || combat.started) return;
-  if (!get(combat,initiativePath)) return;
-  const prompted=initiativePrompts.get(combat) ?? new Set<string>();
-  initiativePrompts.set(combat,prompted);
-  for (const scene of Array.from(combatScenes(combat.id))) for (const run of runnersFor(scene)) {
-    if (run.combatId!==combat.id || run.userId!==userId || prompted.has(run.id)) continue;
-    const row=run.combatantId && combat.combatants.get(run.combatantId);
-    if (!row || !row.isOwner || row.initiative!=null || row.isDefeated || hasPrompt(combat,run.id)) continue;
-    prompted.add(run.id);
-    try {
-      const message=await ChatMessage.create({
-        whisper:[userId],
-        content:'<div class="pnt-initiative-request"><p>NET Encounter</p><button type="button" disabled>Roll Initiative</button></div>',
-        flags:{[MODULE_ID]:{initiativeRequest:combat.id,initiativeRun:run.id}}
-      });
-      if (message?.id) rememberPrompt(combat,run.id,message.id);
-    } catch (error) {
-      ui.notifications?.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      prompted.delete(run.id);
-    }
-  }
-}
-
-function bindInitiativeCard(message:ChatMessage,html:HTMLElement) {
-  const id=get(message,scope+"initiativeRequest");
-  if (typeof id!=="string" || message.author?.id!==game.user?.id || message.isContentVisible===false) return;
-  const button=html.querySelector<HTMLButtonElement>(".pnt-initiative-request button");
-  if (!button) return;
-  const runId=get(message,scope+"initiativeRun");
-  const currentRows=(combat:Combat)=>typeof runId==="string" ? pendingInitiative(combat,runId) : [];
-  const refresh=()=>{
-    const combat=game.combats?.get(id);
-    const pending=combat && currentRows(combat).length;
-    button.disabled=!combat || !pending || rollingInitiative.has(combat);
-    button.textContent=pending ? "Roll Initiative" : "Initiative closed";
-  };
-  refresh();
-  button.onclick=async()=>{
-    const combat=game.combats?.get(id);
-    if (!combat || rollingInitiative.has(combat)) return refresh();
-    const rows=currentRows(combat);
-    if (!rows.length) return refresh();
-    rollingInitiative.add(combat);
-    button.disabled=true;
-    try {await rollNetInitiative(combat,rows);}
-    catch (error) {ui.notifications?.error(error instanceof Error ? error.message : String(error));}
-    finally {rollingInitiative.delete(combat);refresh();}
-  };
-}
-
 async function startIceEncounter(combat:Combat) {
   if (combat.started || !get(combat,initiativePath)) return;
   const scenes=Array.from(combatScenes(combat.id));
-  if (!scenes.length || combat.combatants.some(row=>row.initiative==null && !row.isDefeated) ||
+  if (!scenes.length) return;
+  // Roll connected runners only. Preserve existing scores and unrelated combatants.
+  const ids=new Set(scenes.flatMap(scene=>runnersFor(scene).filter(run=>run.combatId===combat.id).map(run=>run.combatantId)));
+  const rows=combat.combatants.filter(row=>ids.has(row.id!) && row.initiative==null && !row.isDefeated);
+  if (rows.length) await rollNetInitiative(combat,rows);
+  if (combat.started || !get(combat,initiativePath) || combat.combatants.some(row=>row.initiative==null && !row.isDefeated) ||
     scenes.some(scene=>runnersFor(scene).some(run=>run.combatId===combat.id && pendingIce(scene,run)))) return;
   const ice=combat.combatants.filter(row=>!!get(row,combatantPath)).sort((a,b)=>(a.initiative ?? 0)-(b.initiative ?? 0));
   const top=Math.max(...combat.combatants.filter(row=>!get(row,combatantPath)).map(row=>row.initiative ?? 0));
@@ -833,30 +751,28 @@ async function playIceTurn(combat:Combat) {
 }
 
 export function registerBlackICE() {
-  Hooks.on("renderChatMessageHTML",bindInitiativeCard);
   const actions=CONFIG.Token.movement.actions;
   // Keep Region teleport semantics and give the token a visual glide between its committed positions.
   actions[pursuitAction]={...actions.displace!,getAnimationOptions:()=>
     globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? {duration:0} : {movementSpeed:10}};
+  const resume=(combat:Combat)=>{
+    if (!game.user?.isActiveGM || combat.started || !get(combat,initiativePath)) return;
+    const sceneId=get(combat,initiativePath);
+    const scene=typeof sceneId==="string" && game.scenes?.get(sceneId);
+    void onGMQueue(()=>startIceEncounter(combat),[combat.uuid ?? 'Combat.'+combat.id,...(scene ? sceneResources(scene) : [])]).catch(console.error);
+  };
   Hooks.once("ready",()=>{
-    for (const combat of game.combats ?? []) void promptIceInitiative(combat);
-  });
-  Hooks.on("deleteChatMessage",message=>{
-    const id=get(message,scope+"initiativeRequest");
-    const combat=typeof id==="string" && game.combats?.get(id);
-    if (combat && !combat.started && message.author?.id===game.user?.id) void promptIceInitiative(combat);
+    for (const combat of game.combats ?? []) resume(combat);
   });
   Hooks.on("updateScene",(scene,changes)=>{
-    if (changes && !changesSeatFields(changes,[scope+"run.members"])) return;
+    if (!game.user?.isActiveGM || changes && !changesSeatFields(changes,[scope+"run.members"])) return;
     for (const id of new Set(runnersFor(scene).map(run=>run.combatId))) {
       const combat=id && game.combats?.get(id);
-      if (combat && !combat.started && get(combat,initiativePath)) void promptIceInitiative(combat);
+      if (combat) resume(combat);
     }
   });
   Hooks.on("updateCombatant",(row,changes)=>{
-    if (!game.user?.isActiveGM || !row.parent || changes.initiative==null || !get(row.parent,initiativePath)) return;
-    const combat=row.parent;
-    void onGMQueue(()=>startIceEncounter(combat),[combat.uuid ?? 'Combat.'+combat.id]).catch(console.error);
+    if (row.parent && changes.initiative!=null) resume(row.parent);
   });
   Hooks.on("updateToken",(token,changes)=>{
     if (!game.user?.isActiveGM || !(get(token,scope+"runId") || token.parent && runnersFor(token.parent).some(r=>r.resident && r.avatarId===token.id)) ||
@@ -869,7 +785,7 @@ export function registerBlackICE() {
     if (first>=0) update.turn=first;
   });
   Hooks.on("updateCombat",(combat,changes)=>{
-    if (!combat.started && get(combat,initiativePath)) void promptIceInitiative(combat);
+    if (!combat.started) resume(combat);
     if (!game.user?.isActiveGM || !combat.started || !("round" in changes || "turn" in changes)) return;
     const row=combat.combatant;
     if (!row?.id || !(get(row,combatantPath) || iceTurnToken(row))) return;

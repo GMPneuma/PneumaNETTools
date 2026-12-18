@@ -1397,46 +1397,13 @@ for (const [mode,title] of [
     assert.match(cards[1].content,/-1 NET Actions next turn/);
     assert.doesNotMatch(cards[1].content,/3 brain damage|HP 20/);
     assert.equal(f.actor.system.derivedStats.hp.value,17);
-  } else assert.equal(cards.length,0,"Speed is withheld until the runner rolls initiative");
-  assert.equal(fight.started,false);
-  assert.match(f.call(f.runner,"netActionLabel",f.net),/waiting for initiative/);
-  assert.deepEqual(calls,[]);
-  assert.equal(fight.combatants.get("body-row").initiative,null);
-  f.emitLocal(f.solo,"updateCombat",fight,{});
-  f.emitLocal(f.runner,"updateCombat",fight,{});
-  f.emitLocal(f.runner,"updateCombat",fight,{});
-  await new Promise(resolve=>setImmediate(resolve));
-  const requests=game.messages.filter(card=>flag(card,ns+"initiativeRequest")===fight.id);
-  assert.equal(requests.length,1);
-  assert.deepEqual(requests[0].whisper,[f.runner.id]);
-  assert.match(requests[0].content,/Roll Initiative/);
-  assert.equal(flag(requests[0],ns+"initiativeRun"),f.run.id);
-  if (mode==="reuse") {
-    const member=f.net.flags["pneuma-nettools"].run.members[0];
-    const original=member.id;
-    member.id="later-connection";
-    f.emitLocal(f.runner,"updateCombat",fight,{});
-    f.emitLocal(f.runner,"updateCombat",fight,{});
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(game.messages.filter(card=>flag(card,ns+"initiativeRun")===member.id).length,1);
-    const stale={};
-    f.emitLocal(f.runner,"renderChatMessageHTML",requests[0],{querySelector:()=>stale});
-    assert.equal(stale.disabled,true);
-    await as(f.runner,()=>stale.onclick());
-    member.id=original;
   }
-  assert.deepEqual(calls,[]);
-  const button={disabled:true};
-  const html={querySelector:()=>button};
-  f.emitLocal(f.solo,"renderChatMessageHTML",requests[0],html);
-  assert.equal(button.onclick,undefined);
-  f.emitLocal(f.runner,"renderChatMessageHTML",requests[0],html);
-  assert.equal(button.disabled,false);
-  await as(f.runner,()=>button.onclick());
-  assert.equal(button.disabled,true);
-  await as(f.runner,()=>button.onclick());
-  assert.deepEqual(calls,[["initiative",f.runner.id,["body-row"]]]);
+  assert.deepEqual(calls,[["initiative",f.gm.id,["body-row"]]]);
+  assert.equal(fight.combatants.get("body-row").initiative,13);
+  assert.equal(game.messages.some(card=>flag(card,ns+"initiativeRequest")),false);
+  f.emitLocal(f.runner,"updateCombat",fight,{});
   await f.emitNetHook("updateCombatant",fight.combatants.get("body-row"),{initiative:13});
+  assert.equal(calls.length,1);
   assert.equal(fight.started,true);
   assert.equal(fight.round,1);
   if (mode==="empty") {
@@ -1950,50 +1917,20 @@ async function midCombatFixture(t,otherInitiative=12) {
     for(const id of ids)combat.combatants.delete(id);
     combat.turns=combat.combatants.contents;
   };
-  combat.setInitiative=async(id,total)=>{
-    assert.equal(game.user,runner);
-    assert.equal(id,"late");
-    combat.combatants.get(id).initiative=total;
+  actor.system.stats={luck:{value:4}};
+  combat.rollInitiative=async(ids,options)=>{
+    assert.equal(game.user,f.gm);
+    assert.deepEqual(ids,["late"]);
+    assert.equal(options.updateTurn,false);
+    combat.combatants.get("late").initiative=15;
     combat.turns.sort((a,b)=>b.initiative-a.initiative);
     combat.turn=combat.turns.indexOf(combat.combatant);
-  };
-  actor.name="Runner";
-  actor.system.stats={luck:{value:4}};
-  actor.update=async changes=>{
-    assert.equal(game.user,runner);
-    for(const [key,value] of Object.entries(changes))write(actor,key,value);
-  };
-  actor.getStat=key=>{assert.equal(key,"ref");return 6;};
-  actor.allApplicableEffects=()=>[{key:"initiative",value:2},{key:"initiative",value:9,isSituational:true}];
-  actor.items.get("role").getRoleMods=key=>{assert.equal(key,"initiative");return [{value:1}]};
-  game.i18n={localize:()=>"REF"};
-  const original=foundry.utils.getRoute;
-  const rolls="data:text/javascript,"+encodeURIComponent(`
-    export class CPRInitiative {
-      static create(name,formula,stat,ref){return Object.assign(new this(),{name,formula,stat,ref,mods:[]});}
-      addMod(mods){this.mods.push(...mods);}
-      handleRollDialog(event,actor){return globalThis.lateRunnerDialog(this,event,actor);}
-      async roll(){this.resultTotal=3+this.ref+this.mods.reduce((n,m)=>n+m.value,0)+this.luck+this.modifier;}
-    }`);
-  const modifiers="data:text/javascript,"+encodeURIComponent(`
-    export default {getAllModifiers:effects=>effects,getRelevantMods:(mods,key)=>mods.filter(m=>m.key===key)}`);
-  foundry.utils.getRoute=path=>path.endsWith("/cpr-modifiers.js") ? modifiers :
-    path.endsWith("/cpr-rolls.js") ? rolls+"%0A"+nativeRollModule.slice(nativeRollModule.indexOf(",")+1) : original(path);
-  globalThis.lateRunnerDialog=async (roll,event,source)=>{
-    assert.equal(source,actor);
-    assert.equal(game.user,runner);
-    assert.equal(roll.formula,"1d10");
-    assert.equal(roll.stat,"REF");
-    assert.equal(event.ctrlKey,false);
-    assert.equal(combat.combatants.get("late").initiative,null);
-    assert.equal(f.run,null);
-    Object.assign(roll,{luck:2,modifier:1});
-    return true;
+    globalThis.observeNETRoll({resultTotal:15});
   };
   return f;
 }
 
-for(const higher of [true,false])test("mid-combat Jack In rolls with player Luck and charges the "+(higher?"next":"current")+" round",async t=>{
+for(const higher of [true,false])test("mid-combat Jack In rolls automatically without Luck and charges the "+(higher?"next":"current")+" round",async t=>{
   const f=await midCombatFixture(t,higher?12:18);
   const {combat}=f;
   await f.command(f.runner,"join",f.body,f.ap);
@@ -2003,7 +1940,7 @@ for(const higher of [true,false])test("mid-combat Jack In rolls with player Luck
   assert.equal(combat.turn,higher?1:0);
   assert.equal(row.initiative,15);
   assert.deepEqual(f.rolls,[15]);
-  assert.equal(f.actor.system.stats.luck.value,2);
+  assert.equal(f.actor.system.stats.luck.value,4);
   assert.deepEqual(flag(row,"flags.pneuma-nettools.actions"),{round:higher?4:3,spent:1});
   assert.equal(f.remaining,0);
   Object.assign(combat,{combatant:row,turn:higher?0:1,round:higher?4:3});
@@ -2013,15 +1950,14 @@ for(const higher of [true,false])test("mid-combat Jack In rolls with player Luck
   assert.equal(f.run,null);
 });
 
-test("canceling mid-combat Jack In removes only the pending body and allows retry",async t=>{
+test("failed automatic initiative removes only the pending body and allows retry",async t=>{
   const f=await midCombatFixture(t);
-  const dialog=globalThis.lateRunnerDialog;
-  globalThis.lateRunnerDialog=async()=>false;
-  assert.equal(await f.command(f.runner,"join",f.body,f.ap),false);
+  const roll=f.combat.rollInitiative;
+  f.combat.rollInitiative=async()=>{throw Error("Roll failed")};
+  await assert.rejects(f.command(f.runner,"join",f.body,f.ap),/Roll failed/);
   assert.deepEqual(f.combat.combatants.map(r=>r.id),["soloRow"]);
-  assert.equal(f.actor.system.stats.luck.value,4);
   assert.equal(f.run,null);
-  globalThis.lateRunnerDialog=dialog;
+  f.combat.rollInitiative=roll;
   await f.command(f.runner,"join",f.body,f.ap);
   assert.ok(f.run);
 });
@@ -2036,34 +1972,18 @@ test("mid-combat Jack In rechecks the AP after initiative and retains a rolled b
   assert.equal(flag(row,"flags.pneuma-nettools.actions"),undefined);
 });
 
-test("mid-combat Jack In requested by the GM prompts the owner, never the GM",async t=>{
+test("mid-combat Jack In requested by the GM keeps the player as runner without a prompt",async t=>{
   const f=await midCombatFixture(t);
-  let respond;
-  const on=Hooks.on;
-  Hooks.on=(name,callback)=>{assert.equal(name,"updateUser");respond=callback;};
-  const joined=new Promise(resolve=>f.call(f.runner,"registerJackInitiative",resolve));
-  Hooks.on=on;
-  assert.equal(await f.command(f.gm,"join",f.body,f.ap),false);
-  assert.equal(f.run,null);
-  const request=f.log.find(change=>flag(change.changes,"flags.pneuma-nettools.jackInitiative"));
-  assert.equal(request.target,f.runner.id);
-  assert.equal(request.author,f.gm.id);
-  as(f.runner,()=>respond(f.runner,request.changes,{},f.solo.id));
-  assert.equal(f.run,null);
-  as(f.runner,()=>respond(f.runner,request.changes,{},request.author));
-  await joined;
+  await f.command(f.gm,"join",f.body,f.ap);
   assert.equal(f.run.userId,f.runner.id);
   assert.deepEqual(f.rolls,[15]);
+  assert.equal(f.log.some(change=>flag(change.changes,"flags.pneuma-nettools.jackInitiative")),false);
 });
 
-test("mid-combat Jack In rejects a forged finish and cannot bypass an existing turn",async t=>{
+test("mid-combat Jack In cannot bypass an existing turn",async t=>{
   const f=await midCombatFixture(t);
   await f.command(f.runner,"join",f.body,f.ap);
   await f.call(f.gm,"endRunnerConnection",f.net,f.run.id);
-  const original=JSON.parse(flag(f.log.find(change=>flag(change.changes,"flags.pneuma-nettools.request")).changes,"flags.pneuma-nettools.request"));
-  const request={...original,initiative:{...original.initiative,phase:"finish",rowId:"late"}};
-  delete request.id;
-  await assert.rejects(f.call(f.runner,"sendCommand",request),/no longer active/);
   await assert.rejects(f.command(f.runner,"join",f.body,f.ap),/runner's turn/);
   assert.equal(f.run,null);
   assert.equal(f.combat.combatants.size,2);
@@ -2081,13 +2001,13 @@ test("mid-combat Stealth Jack In charges two actions on the first turn",async t=
   assert.ok(f.run);
 });
 
-test("mid-combat initiative failure or encounter end refunds Luck and removes the unrolled row",async t=>{
+test("mid-combat initiative failure or encounter end preserves Luck and removes the unrolled row",async t=>{
   const f=await midCombatFixture(t);
-  f.combat.setInitiative=async()=>{};
+  f.combat.rollInitiative=async()=>{};
   await assert.rejects(f.command(f.runner,"join",f.body,f.ap),/not saved/);
   assert.equal(f.actor.system.stats.luck.value,4);
   assert.equal(f.combat.combatants.size,1);
-  globalThis.lateRunnerDialog=async()=>{f.combat.started=false;return true;};
+  f.combat.rollInitiative=async()=>{f.combat.started=false;};
   await assert.rejects(f.command(f.runner,"join",f.body,f.ap),/encounter changed/i);
   assert.equal(f.combat.combatants.size,1);
   assert.equal(f.run,null);
@@ -2116,6 +2036,9 @@ for (const waiting of [true,false]) test("additional runner joins NET initiative
   await f.command(f.runner,"join",f.body,f.ap);
   combat.flags={"pneuma-nettools":{iceEncounter:f.net.id,...(waiting?{iceInitiativePending:f.net.id}:{})}};
   combat.turns=[f.row];
+  f.row.initiative=11;
+  combat.startCombat=async()=>Object.assign(combat,{started:true,combatant:f.row,turn:0,round:1});
+  combat.update=documentUpdate;
   if (waiting) Object.assign(combat,{started:false,combatant:null,turn:null,round:0});
   combat.createEmbeddedDocuments=async(_,data)=>data.map(d=>{
     const row={...d,id:"added",token:second,actor:second.actor,initiative:null,update:documentUpdate};
@@ -2130,7 +2053,8 @@ for (const waiting of [true,false]) test("additional runner joins NET initiative
   assert.equal(joined.combatId,combat.id);
   assert.equal(joined.combatantId,"added");
   const row=combat.combatants.get("added");
-  assert.equal(row.initiative,waiting?null:8);
+  assert.equal(row.initiative,8);
+  assert.equal(combat.started,true);
   if(!waiting) {
     assert.equal(combat.combatant,f.row);
     combat.combatant=row;combat.turn=1;
@@ -3244,7 +3168,7 @@ test("scan cost stays bounded across movement, entry, editor and password lookup
   assert.equal(visits,1000);
 });
 
-test("two architectures sharing combat prompt each runner and read history only once",async t=>{
+test("two architectures sharing combat roll once on GM recovery without reading chat history",async t=>{
   const f=await fixture(t);
   await f.command(f.runner,"join",f.body,f.ap);
   const other=scene("second");
@@ -3259,25 +3183,21 @@ test("two architectures sharing combat prompt each runner and read history only 
   history.set("saved",{id:"saved",author:f.runner,flags:{"pneuma-nettools":{initiativeRequest:f.combat.id,initiativeRun:f.run.id}}});
   let visits=0;
   history.values=function*(){for(const card of Map.prototype.values.call(this)){visits++;yield card;}};
-  const prompts=[];
-  globalThis.ChatMessage={create:async data=>{
-    prompts.push(data);
-    const card={...data,id:"new",author:game.user};
-    history.set(card.id,card);
-    return card;
-  }};
+  const rolled=[];
+  f.combat.rollInitiative=async ids=>{
+    rolled.push(...ids);
+    for(const id of ids)f.combat.combatants.get(id).initiative=11;
+  };
+  f.combat.combatants.set("unrelated",{id:"unrelated",initiative:null});
   f.call(f.gm,"registerBlackICE");
   f.emitLocal(f.runner,"ready");
-  assert.equal(visits,10000);
-  visits=0;
-  for(let i=0;i<20;i++)f.emitLocal(f.runner,"updateScene",f.net,{name:"n"+i});
-  f.emitLocal(f.runner,"updateCombat",f.combat,{turn:0});
+  assert.equal(rolled.length,0);
+  f.emitLocal(f.gm,"ready");
+  f.emitLocal(f.gm,"updateCombat",f.combat,{turn:0});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(rolled.sort(),[f.row.id,"soloRow"].sort());
   assert.equal(visits,0);
-  assert.equal(prompts.length,0);
-  f.emitLocal(f.solo,"updateCombat",f.combat,{turn:0});
-  assert.equal(prompts.length,1);
-  assert.equal(flag(prompts[0],"flags.pneuma-nettools.initiativeRun"),member.id);
-  assert.deepEqual(prompts[0].whisper,[f.solo.id]);
+  assert.equal(f.combat.started,false);
 });
 test("sharing a device grant across architectures restores it on final release",async t=>{
   const f=await controlFixture(t);
