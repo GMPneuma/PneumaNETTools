@@ -18,7 +18,7 @@ export function gearPanel(tab:GearTab,changed:()=>void){
       <nav class="pnt-reference-list" aria-label="${tab==="decks"?"Cyberdecks":"Hardware"}"></nav></aside>
     <section class="pnt-reference-detail"><div class="pnt-reference-fields">
       <h3></h3><label>Description<textarea rows="3"></textarea></label>
-      <label class="pnt-gear-enable"><input type="checkbox"> Enable automation</label>
+      <label class="pnt-gear-enable"><span>Enable Automation</span><input type="checkbox"></label>
       <label class="pnt-gear-value"><span></span><input type="number" min="1" max="99" step="1" required></label>
       <p class="pnt-gear-effect"></p></div></section></div>`;
   const nav=element.querySelector("nav")!;

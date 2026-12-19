@@ -76,10 +76,12 @@ test("changing type preserves custom token artwork", async () => {
   await saveAP(ap, { name: "Camera", type: "camera", netarch: "" });
   assert.equal(ap.texture.src, "custom/camera.webp");
 });
-test("NET Architecture assignment shares a color without changing Item permissions", async () => {
+test("NET Architecture assignment inherits its identity color and preserves Item permissions", async () => {
   const { docs } = environment(); const scene = makeScene(), ap = makeToken(scene);
-  const item = { uuid: "Item.arch", documentName: "Item", type: "netarch", ownership: { default: 0 } }; docs.set(item.uuid, item);
-  await saveAP(ap, { name: "Terminal", type: "computer", netarch: item.uuid, color: "#ff1122" });
+  const item = { uuid: "Item.arch", documentName: "Item", type: "netarch", ownership: { default: 0 },
+    flags: { [MODULE_ID]: { architecture: { network: { color: "#ff1122" } } } } };
+  docs.set(item.uuid, item);
+  await saveAP(ap, { name: "Terminal", type: "computer", netarch: item.uuid });
   assert.equal(apData(ap).netarch, "Item.arch");
   assert.equal(colorFor("Item.arch"), "#ff1122");
   assert.deepEqual(item.ownership, { default: 0 });

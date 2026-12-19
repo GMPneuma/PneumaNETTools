@@ -1,11 +1,15 @@
 export interface Network {
   publicName:string;
+  color?:string;
   logo?:string; // Legacy override, retired when the GM selects an item icon.
   welcome:string;
   typewriter?:boolean;
   playlistId:string;
   keepPlaying:boolean;
 }
+
+export const NETWORK_COLOR_PATH = "flags.pneuma-nettools.architecture.network.color";
+export const isNetworkColor = (value:unknown): value is string => typeof value==="string" && /^#[\da-f]{6}$/i.test(value);
 
 export function withNetworkIcon(network:Network|undefined,icon:unknown):Network {
   return {publicName:"",welcome:"",playlistId:"",keepPlaying:true,...network,

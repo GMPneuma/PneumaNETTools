@@ -71,7 +71,8 @@ async function mountEditor(page, {open = true} = {}) {
   await page.evaluate(async open => {
     const settings = new Map();
     window.menus = {};
-    window.game = {user: {isGM: true}, packs: new Map(), actors:[{name:"Asp",uuid:"Actor.asp",type:"blackIce",img:"asp.webp"},{name:"Solo",type:"character",uuid:"Actor.solo"}], settings: {
+    window.game = {user: {isGM: true}, packs: new Map(), actors:[{name:"Asp",uuid:"Actor.asp",type:"blackIce",img:"asp.webp",
+      system:{stats:{per:2,spd:6,atk:4,def:3,rez:{value:15,max:15}}}},{name:"Solo",type:"character",uuid:"Actor.solo"}], settings: {
       register: (_module,key,options)=>settings.set(key,structuredClone(options.default)),
       registerMenu: (_module,key,options)=>{menus[key]=options;},
       get: (_module, key) => settings.get(key),
@@ -603,10 +604,18 @@ test("NET Architecture editor edits real catalog objects, branches, Root and imp
     await page.keyboard.press("Enter");
     await nav.getByRole("button", {name: "Asp"}).click();
     const actorPicker = pane.getByRole("combobox",{name:"Black ICE actor"});
+    const actorStats = pane.getByRole("table",{name:"Black ICE stats"});
     assert.equal(await catalogStats.count(),0);
+    assert.equal(await actorStats.count(),0);
     assert.deepEqual(await actorPicker.locator("option").evaluateAll(options=>options.map(option=>option.value)),["","Actor.asp"]);
     await actorPicker.selectOption("Actor.asp");
     assert.equal(await pane.getByAltText("Black ICE actor portrait").getAttribute("src"),"asp.webp");
+    assert.deepEqual(await actorStats.getByRole("columnheader").allTextContents(),["PER","SPD","ATK","DEF","REZ"]);
+    assert.deepEqual(await actorStats.getByRole("cell").allTextContents(),["2","6","4","3","15"]);
+    const playerArt = pane.getByRole("button",{name:"Choose player spawn artwork"});
+    await playerArt.click();
+    await page.evaluate(()=>{artPicker.callback("player-asp.webp"); window.artPicker=null;});
+    assert.ok((await playerArt.locator("img").getAttribute("src")).endsWith("player-asp.webp"));
     assert.equal(await nav.getByRole("button", {name: "Asp", current: true}).count(), 1);
     await folder("Black ICE").click();
     assert.equal(await pane.locator("strong").filter({hasText:/^Asp$/}).isVisible(), true);
@@ -681,12 +690,13 @@ test("NET Architecture editor edits real catalog objects, branches, Root and imp
     await nav.getByRole("button", {name: "Asp", exact: true}).click();
     assert.equal(await actorPicker.inputValue(),"Actor.asp");
     assert.equal(await pane.getByAltText("Black ICE actor portrait").getAttribute("src"),"asp.webp");
+    assert.ok((await playerArt.locator("img").getAttribute("src")).endsWith("player-asp.webp"));
     await nav.getByRole("button", {name: "Root marker"}).click();
     assert.ok((await artPreview.getAttribute("src")).endsWith(stock + "Arrow.webp"));
     await click("Cancel");
     await slot(3, "1A").selectOption({label:"Flood sensor"});
     const customStats = object(3).getByRole("table", {name: "Black ICE stats"});
-    assert.equal(await customStats.count(),0);
+    assert.deepEqual(await customStats.getByRole("cell").allTextContents(),["2","6","4","3","15"]);
     assert.equal(await object(3).getByLabel("Units", {exact:true}).inputValue(), "metres");
     assert.equal(await object(3).getByLabel("Units", {exact:true}).isEditable(), false);
     assert.equal(await object(3).getByLabel("Depth", {exact:true}).inputValue(), "");
@@ -709,18 +719,33 @@ test("NET Architecture editor edits real catalog objects, branches, Root and imp
     assert.equal(await rootTag.count(), 1);
     await slot(1, "2B").selectOption("ice-asp");
     assert.ok((await object(1).locator("img").getAttribute("src")).endsWith("asp.webp"));
+    const floorStats = object(1).getByRole("table",{name:"Black ICE stats"});
+    assert.deepEqual(await floorStats.getByRole("cell").allTextContents(),["2","6","4","3","15"]);
+    assert.equal(await floorStats.evaluate(table=>table.previousElementSibling?.querySelector("span")?.textContent),"Name");
     const floorClass = object(1).getByRole("combobox",{name:"Class",exact:true});
     assert.equal(await floorClass.count(),0);
     await object(1).getByLabel("Name", {exact:true}).fill("Freight watchdog");
     await selectFloor("2A");
     await click("Add branch");
     await page.getByRole("button", {name:"Floor 3C, Root", exact:true}).waitFor();
+    await selectFloor("2B");
+    await click("Add branch");
+    await page.getByRole("button", {name:"Floor 3D", exact:true}).waitFor();
     const at = name => page.getByRole("button", {name, exact:true}).boundingBox();
     const entrance = await at("Floor 1A"), main = await at("Floor 2A");
     const above = await at("Floor 2B"), below = await at("Floor 3C, Root");
     assert.ok(entrance.x < main.x && main.x === above.x && below.x > main.x);
     assert.ok(above.y < main.y && below.y > main.y);
-    assert.equal(await page.locator(".pnt-map-plot path").count(), 3);
+    const links = page.locator(".pnt-map-plot path");
+    assert.equal(await links.count(), 4);
+    const strokes=await links.evaluateAll(paths=>paths.map(path=>{
+      const label=document.querySelector('.pnt-map-lanes [data-branch="'+path.dataset.branch+'"]');
+      return {stroke:getComputedStyle(path).stroke,swatch:getComputedStyle(label,'::before').backgroundColor};
+    }));
+    assert.equal(new Set(strokes.map(({stroke})=>stroke)).size,4);
+    assert.ok(strokes.every(({stroke,swatch})=>stroke===swatch));
+    const parentRow=await page.getByRole("button",{name:"Floor 2B",exact:true}).evaluate(button=>Number(button.style.gridRowStart));
+    assert.match(await links.and(page.locator('[data-branch="d"]')).getAttribute("d"),new RegExp(`^M 3 ${2*parentRow-1} H `));
     assert.equal(await rootTag.count(), 1);
     await click("Save");
     await page.getByRole("status").getByText("Saved", {exact:true}).waitFor();
@@ -730,7 +755,7 @@ test("NET Architecture editor edits real catalog objects, branches, Root and imp
     await page.evaluate(async () => { await editor.close(); await openEditor(); });
     await page.getByRole("button", {name:"Floor 3C, Root"}).waitFor();
     assert.equal(await object(3).getByLabel("Depth", {exact:true}).inputValue(), "0.75");
-    assert.equal(await customStats.count(),0);
+    assert.deepEqual(await customStats.getByRole("cell").allTextContents(),["2","6","4","3","15"]);
     assert.equal(await object(1).getByLabel("DV", {exact:true}).inputValue(), "12");
     assert.equal(await object(2).getByLabel("Description", {exact:true}).count(), 0);
     await selectFloor("2B");
@@ -1294,6 +1319,10 @@ test("editor header edits the item and opens only its associated NET scene",asyn
     assert.equal(await page.evaluate(()=>netLogo()),"world/old-logo.webp");
     await button("Config Scene").click();
     await switchTab(page,"Configuration");
+    const networkColor=shell.getByLabel("Network color",{exact:true});
+    const [publicNameBox,colorBox]=await Promise.all([shell.getByLabel("Public Name",{exact:true}).boundingBox(),networkColor.boundingBox()]);
+    assert.ok(publicNameBox.x+publicNameBox.width<colorBox.x && Math.abs(publicNameBox.y-colorBox.y)<2);
+    await networkColor.fill("#168a75");
     await button("View Scene").click();
     assert.deepEqual(await page.evaluate(()=>actions),["config:net","view:net"]);
     const legacy=preview.locator("img");
@@ -1330,6 +1359,7 @@ test("editor header edits the item and opens only its associated NET scene",asyn
     assert.ok(catalog.x<save.x && Math.abs(catalog.y-save.y)<4);
     await button("Save").click();
     await page.waitForFunction(()=>item.name==="Lobby Net" && item.img==="worlds/test/lobby.webp");
+    assert.equal(await page.evaluate(()=>item.flags["pneuma-nettools"].architecture.network.color),"#168a75");
     assert.equal(await page.evaluate(()=>item.flags["pneuma-nettools"].architecture.rootArt),"worlds/test/root.webp");
     assert.equal(await page.evaluate(()=>netLogo()),"worlds/test/lobby.webp");
     const header=await shell.locator(".pnt-editor-toolbar").boundingBox();
@@ -1387,7 +1417,7 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     const save=()=>page.getByRole("button",{name:"Save catalog"}).click();
     const pairs=[
       [page.getByRole("navigation",{name:"Catalog objects"}), page.getByRole("region",{name:"Selected object"})],
-      [page.getByRole("navigation",{name:"Programs",exact:true}), page.getByRole("region",{name:"Edit program",exact:true})],
+      [page.getByRole("navigation",{name:"Programs",exact:true}), page.getByRole("region",{name:"Program details",exact:true})],
       [page.getByRole("navigation",{name:"NET Actions",exact:true}), page.getByRole("region",{name:"Edit NET action",exact:true})],
     ];
     const actions = pairs[2][0];
@@ -1419,8 +1449,12 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     assert.deepEqual(await openGroups(),initialGroups);
     await tab("Programs");
     const programs = pairs[1][0];
+    const programDetail=pairs[1][1];
     const folder = label => programs.locator("details").filter({has:page.getByText(label,{exact:true}).and(page.locator("summary"))});
+    const eraser=programs.getByRole("button",{name:"Eraser",exact:true});
     assert.equal(await folder("Booster").getByRole("button",{name:"Eraser",exact:true}).count(),1);
+    assert.equal(await programs.locator("img").count(),0);
+    assert.equal(await eraser.evaluate(row=>getComputedStyle(row).textAlign),"start");
     assert.equal(await folder("Attacker").getByRole("button",{name:"Sword",exact:true}).count(),1);
     await folder("Attacker").getByRole("button",{name:"Sword",exact:true}).click();
     const removeProgram=pairs[1][1].locator(".pnt-reference-remove");
@@ -1428,15 +1462,25 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     await page.getByRole("button",{name:"Add program",exact:true}).click();
     await removeProgram.click();
     assert.equal(await programs.getByRole("button",{name:"Untitled program"}).count(),0);
-    assert.equal(await removeProgram.count(),0);
     assert.equal(await folder("Defender").getByRole("button",{name:"Armor",exact:true}).count(),1);
-    await folder("Booster").getByRole("button",{name:"Eraser",exact:true}).click();
-    const bonus=pairs[1][1].getByRole("group",{name:"Check bonus"});
-    assert.equal(await bonus.getByLabel("Check",{exact:true}).inputValue(),"cloak");
-    assert.ok(await bonus.getByLabel("Bonus",{exact:true}).isVisible());
-    assert.equal(await bonus.locator("legend").count(),0);
-    await pairs[1][1].getByLabel("Program class").selectOption("Defender");
-    assert.equal(await folder("Defender").getByRole("button",{name:"Eraser",exact:true}).count(),1);
+    await eraser.click();
+    const stockSummary=programDetail.locator(".pnt-program-summary");
+    assert.match(await stockSummary.locator("img").getAttribute("src"),/\/Programs\/eraser\.webp$/);
+    const [portrait,identity]=await Promise.all([stockSummary.locator("img").boundingBox(),stockSummary.getByRole("heading",{name:"Eraser"}).boundingBox()]);
+    assert.ok(portrait.x+portrait.width<identity.x);
+    assert.equal(await stockSummary.getByText("Booster",{exact:true}).isVisible(),true);
+    assert.equal(await programDetail.locator("input:visible, textarea:visible, select:visible, button:visible").count(),0);
+    await page.getByRole("button",{name:"Add program",exact:true}).click();
+    const programName=programDetail.getByLabel("Name",{exact:true});
+    await programName.fill("Custom defense");
+    await programDetail.getByLabel("Description",{exact:true}).fill("A custom defense.");
+    const chooseProgramArt=programDetail.getByRole("button",{name:"Choose program artwork"});
+    await chooseProgramArt.click();
+    await page.evaluate(()=>artPicker.callback("worlds/test/defense.webp"));
+    assert.equal(await chooseProgramArt.locator("img").getAttribute("src"),"worlds/test/defense.webp");
+    await programDetail.getByLabel("Program class").selectOption("Defender");
+    const custom=folder("Defender").getByRole("button",{name:"Custom defense",exact:true});
+    assert.equal(await custom.count(),1);
     for (const [i,[tree,details]] of pairs.entries()) {
       await tab(["NET Objects","Programs","NET Actions"][i]);
       const [left,right]=await Promise.all([tree.boundingBox(),details.boundingBox()]);
@@ -1456,19 +1500,28 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
       await input.fill((index+2)+"d6");
     }
     await tab("Programs");
-    assert.equal(await pairs[1][1].getByLabel("Program class").inputValue(),"Defender");
-    const programName=pairs[1][1].getByLabel("Name",{exact:true});
+    assert.equal(await programDetail.getByLabel("Program class").inputValue(),"Defender");
     await programName.fill("");
     await tab("NET Actions");
     await save();
     assert.equal(await programName.isVisible(),true);
     assert.equal(await page.evaluate(()=>game.settings.get("pneuma-nettools","netActions").find(e=>e.name==="Zap").mechanics.outcomes[0].value),"1d6");
-    await programName.fill("Eraser");
+    await programName.fill("Custom defense");
+    const checkAutomationLayout=async()=>{
+      const label=page.locator(".pnt-gear-enable:visible");
+      const [text,checkbox]=await Promise.all([label.locator("span").boundingBox(),
+        label.locator('input[type="checkbox"]').boundingBox()]);
+      assert.equal(checkbox.x-text.x-text.width,8);
+      assert.ok(Math.abs(text.y+text.height/2-checkbox.y-checkbox.height/2)<1);
+      assert.equal(await label.evaluate(node=>getComputedStyle(node).whiteSpace),"nowrap");
+    };
     await tab("Cyberdecks");
     await page.getByRole("button",{name:"Hummingbird",exact:true}).click();
+    await checkAutomationLayout();
     await page.locator('.pnt-reference-fields:visible input[type="number"]').fill("2");
     await tab("Hardware");
     await page.getByRole("button",{name:"Backup Drive",exact:true}).click();
+    await checkAutomationLayout();
     await page.locator('.pnt-reference-fields:visible input[type="checkbox"]').uncheck();
     await tab("NET Objects");
     await pairs[0][1].getByLabel("Default DV").fill("11");
@@ -1485,24 +1538,15 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     await tab("NET Objects");
     assert.equal(await pairs[0][1].getByLabel("Default DV").inputValue(),"11");
     await tab("Programs");
-    assert.equal(await folder("Defender").getByRole("button",{name:"Eraser",exact:true}).count(),1);
-    const programDetail=pairs[1][1];
+    await custom.click();
+    assert.equal(await chooseProgramArt.locator("img").getAttribute("src"),"worlds/test/defense.webp");
+    await programDetail.getByRole("button",{name:"Restore default artwork"}).click();
+    assert.equal(await chooseProgramArt.locator("img").getAttribute("src"),"icons/svg/item-bag.svg");
     await folder("Attacker").getByRole("button",{name:"Nervescrub",exact:true}).click();
-    assert.equal(await programDetail.getByLabel("Description",{exact:true}).inputValue(),"GM description");
-    assert.match(await programDetail.getByLabel("Effect",{exact:true}).inputValue(),/INT, REF, and DEX/);
-    const reduction=programDetail.getByRole("group",{name:"Stat reduction · INT, REF, DEX",exact:true});
-    assert.equal(await programDetail.getByLabel("Trigger",{exact:true}).count(),0);
-    assert.equal(await programDetail.getByLabel("Shared roll",{exact:true}).count(),0);
-    const amount=reduction.getByLabel("Reduction (amount or dice)",{exact:true});
-    assert.equal(await amount.inputValue(),"1d6");
-    await amount.fill("2");
+    assert.equal(await stockSummary.getByText("GM description",{exact:true}).isVisible(),true);
+    assert.match(await stockSummary.locator(".pnt-program-effect").textContent(),/INT, REF, and DEX/);
+    assert.equal(await programDetail.locator("input:visible, textarea:visible, select:visible, button:visible").count(),0);
     const programWindow=page.locator(".pnt-reference-settings").filter({has:programDetail});
-    await save();
-    await page.waitForFunction(()=>game.settings.get("pneuma-nettools","programs")
-      .find(entry=>entry.name==="Nervescrub")?.mechanics?.outcomes.every(outcome=>outcome.value==="-2" && outcome.rollGroup==="stat-penalty"));
-    await reopen();
-    await folder("Attacker").getByRole("button",{name:"Nervescrub",exact:true}).click();
-    assert.equal(await amount.inputValue(),"2");
     await programWindow.getByRole("button",{name:"Add program",exact:true}).click();
     await programDetail.getByLabel("Name",{exact:true}).fill("Custom attack");
     await programDetail.getByLabel("Description",{exact:true}).fill("A test program.");
@@ -1514,5 +1558,7 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     const record=await page.evaluate(()=>game.settings.get("pneuma-nettools","programs").find(entry=>entry.name==="Custom attack"));
     assert.equal(record.mechanics.check,"programAttack");
     assert.deepEqual(record.mechanics.outcomes,[{operation:"rezDamage",target:"ice",value:"3d6"}]);
+    assert.deepEqual(await page.evaluate(()=>game.settings.get("pneuma-nettools","programs").find(entry=>entry.name==="Nervescrub")),
+      {name:"Nervescrub",description:"GM description"});
   } finally {await browser.close();}
 });

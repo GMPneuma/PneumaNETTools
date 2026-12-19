@@ -248,6 +248,28 @@ function statTable(fields: CatalogField[]) {
   return table;
 }
 
+export function blackIceStats(actor: Actor, className: string) {
+  const table = document.createElement("table");
+  table.className = className;
+  table.setAttribute("aria-label", "Black ICE stats");
+  const headers = table.createTHead().insertRow();
+  const values = table.createTBody().insertRow();
+  for (const key of ["per", "spd", "atk", "def", "rez"]) {
+    const title = document.createElement("th");
+    title.scope = "col";
+    title.textContent = key.toUpperCase();
+    headers.append(title);
+    const path = "system.stats." + key;
+    const raw = foundry.utils.getProperty(actor, path);
+    const value = foundry.utils.getProperty(actor, path + ".value") ??
+      (typeof raw === "number" ? raw : undefined);
+    const max = foundry.utils.getProperty(actor, path + ".max");
+    values.insertCell().textContent = value == null ? "—" : key === "rez" && max != null && value !== max
+      ? value + " / " + max : String(value);
+  }
+  return table;
+}
+
 function customProperties(host: HTMLElement, entry: CatalogEntry, savedFields: Set<string>, redraw: () => void) {
   const fields = entry.fields.filter(field => field.key.startsWith("attr-"));
   if (fields.length) {
@@ -435,24 +457,36 @@ export function objectPanel(changed:()=>void) {
     const base = DEFAULT_OBJECTS.find(value => value.id === entry.id);
     const fallback = base?.art ?? CUSTOM_ART;
     if (isIceEntry(entry)) {
+      const actor = catalogActor(entry);
       const portrait = document.createElement("img");
       portrait.width = portrait.height = 64;
       portrait.alt = "Black ICE actor portrait";
-      portrait.src = catalogActor(entry)?.img || CUSTOM_ART;
+      portrait.src = actor?.img || CUSTOM_ART;
       top.append(portrait, identity);
       const select = document.createElement("select");
       select.add(new Option(entry.id.startsWith("ice-") ? "Use bundled Black ICE actor" : "Choose a world Black ICE actor", ""));
       for (const actor of (game.actors?.filter(actor => String(actor.type) === "blackIce") ?? []).sort((a,b)=>a.name.localeCompare(b.name))) {
         select.add(new Option(actor.name,actor.uuid));
       }
-      if (entry.actorUuid && !catalogActor(entry)) select.add(new Option("Missing actor — choose a replacement",entry.actorUuid));
+      if (entry.actorUuid && !actor) select.add(new Option("Missing actor - choose a replacement",entry.actorUuid));
       select.value = entry.actorUuid ?? "";
       labelled(identity,"Black ICE actor",select);
       select.onchange = () => {
         entry.actorUuid = select.value || undefined;
-        portrait.src = catalogActor(entry)?.img || CUSTOM_ART;
-        if (entry.template === "blackice" && !entry.iceProfile) redraw();
+        changed();
+        redraw();
+        host.querySelector<HTMLSelectElement>('[aria-label="Black ICE actor"]')?.focus({preventScroll:true});
       };
+      if (actor) host.append(blackIceStats(actor, "net-catalog-stats"));
+      const player = document.createElement("div");
+      player.className = "net-catalog-identity net-player-ice-art";
+      const label = document.createElement("span");
+      label.textContent = "Player Spawn Artwork";
+      player.append(artwork(entry.playerArt, CUSTOM_ART, value => {
+        entry.playerArt = value;
+        changed();
+      }, false, "Choose player spawn artwork"), label);
+      host.append(player);
     } else top.append(artwork(entry.art, fallback, value => { entry.art = value ?? fallback; changed(); }), identity);
     if (entry.group === "Custom") {
       labelled(identity, "Type label", input(entry.label, value => {

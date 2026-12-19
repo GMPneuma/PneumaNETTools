@@ -1,10 +1,12 @@
 import {saveSetting} from "./gm-edits.js";
 import { stockMechanics, type Mechanics } from "./reference-mechanics.js";
 import { mechanicsEditor } from "./reference-mechanics-ui.js";
+import { artwork } from "./architecture-catalog-ui.js";
+import { bundledActorId } from "./bundled-net-actors.js";
 
 const programClasses = ["Booster","Attacker","Defender"] as const;
 type ProgramClass = typeof programClasses[number];
-interface Entry { name:string; description:string; programClass?:ProgramClass | null; id?:string; effect?:string; mechanics?:Mechanics }
+interface Entry { name:string; description:string; programClass?:ProgramClass | null; id?:string; effect?:string; mechanics?:Mechanics; art?:string|null }
 type CatalogKey = "programs" | "netActions";
 declare global {
   interface SettingConfig {
@@ -15,22 +17,22 @@ declare global {
 
 // Core rules, Netrunning: Interface abilities and NET actions (pp. 197–200),
 // standard cyberdeck programs (pp. 201–202). Black ICE uses a separate object catalog.
-const programs: [string,string][] = [
-  ["Eraser","A trace-cleanup utility."],
-  ["See Ya","An architecture reconnaissance utility."],
-  ["Speedy Gonzalvez","A reflex booster for NET encounters."],
-  ["Worm","A utility for breaking password gates."],
-  ["Armor","A protective layer against brain damage."],
-  ["Flak","A defense against attacks from standard programs."],
-  ["Shield","A one-hit defense against standard programs."],
-  ["Banhammer","An attack optimized for ordinary programs."],
-  ["Sword","An attack optimized for Black ICE."],
-  ["DeckKRASH","An attack that disrupts a runner’s connection."],
-  ["Hellbolt","A neural attack that can ignite gear."],
-  ["Nervescrub","A neural attack that impairs the target’s attributes."],
-  ["Poison Flatline","A sabotage program that attacks installed software."],
-  ["Superglue","A restraint program that limits a runner’s escape."],
-  ["Vrizzbolt","A neural attack that slows a runner’s next turn."],
+const programs: [string,string,string][] = [
+  ["Eraser","A trace-cleanup utility.","eraser"],
+  ["See Ya","An architecture reconnaissance utility.","seeya"],
+  ["Speedy Gonzalvez","A reflex booster for NET encounters.","speedy"],
+  ["Worm","A utility for breaking password gates.","worm"],
+  ["Armor","A protective layer against brain damage.","armor"],
+  ["Flak","A defense against attacks from standard programs.","flak"],
+  ["Shield","A one-hit defense against standard programs.","shield"],
+  ["Banhammer","An attack optimized for ordinary programs.","banhammer"],
+  ["Sword","An attack optimized for Black ICE.","sword"],
+  ["DeckKRASH","An attack that disrupts a runner's connection.","deckkrash"],
+  ["Hellbolt","A neural attack that can ignite gear.","hellbolt"],
+  ["Nervescrub","A neural attack that impairs the target's attributes.","nervescrub"],
+  ["Poison Flatline","A sabotage program that attacks installed software.","poisonflatline"],
+  ["Superglue","A restraint program that limits a runner's escape.","superglue"],
+  ["Vrizzbolt","A neural attack that slows a runner's next turn.","vrizzbolt"],
 ];
 const retiredNetActions = new Set(["jack in","jack out","miscellaneous net action"]);
 // An optional third field identifies the previous stock wording in saved catalogs.
@@ -57,6 +59,27 @@ function programClass(entry:Entry): ProgramClass | null {
 }
 
 const entryId=(name:string)=>name.trim().toLowerCase().replace(/[^a-z0-9]+/g,"-");
+const programArtworkKeys=new Map(programs.map(([name,,key])=>[entryId(name),key]));
+const programArtworkPath="modules/pneuma-nettools/assets/net-actors/art/Programs/";
+const fallbackArtwork="icons/svg/item-bag.svg";
+
+function defaultProgramArtwork(entry:Entry) {
+  const key=programArtworkKeys.get(entry.id ?? entryId(entry.name));
+  return key ? `${programArtworkPath}${key}.webp` : undefined;
+}
+
+export async function importLegacyProgramArtwork() {
+  if (!game.user?.isActiveGM) return;
+  const legacy=new Map(Array.from(game.actors ?? [],actor=>[bundledActorId(actor),actor.img] as const));
+  const entries=game.settings!.get("pneuma-nettools","programs");
+  const updated=entries.map(entry=>{
+    const key=programArtworkKeys.get(entry.id ?? entryId(entry.name));
+    const image=key && legacy.get("program-"+key);
+    return entry.art===undefined && image && image!==defaultProgramArtwork(entry) ? {...entry,art:image} : entry;
+  });
+  if (updated.some((entry,index)=>entry!==entries[index])) await saveSetting("programs",updated,JSON.stringify(entries));
+}
+
 const revisedActions=new Map(netActions.filter(([, ,previous])=>previous!==undefined).map(([name,description,previous])=>[entryId(name),{description,previous}]));
 
 function prepareEntry(entry:Entry, key:CatalogKey): Entry {
@@ -95,7 +118,9 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   const program=key==="programs";
   const builtInIds=new Set((program ? programs : netActions).map(([name])=>entryId(name)));
   const canRemove=(entry:Entry)=>!!entry.id && !builtInIds.has(entry.id);
+  const readOnly=(entry:Entry)=>program && builtInIds.has(entry.id ?? entryId(entry.name));
   const noun=program ? "program" : "NET action";
+  const nameField='<label>Name<input class="pnt-reference-name" type="text" required></label>';
   form.innerHTML=`
     <div class="pnt-reference-workspace">
       <aside class="pnt-reference-sidebar">
@@ -109,15 +134,20 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
         </nav>
         <button type="button" class="pnt-reference-add"><i class="fas fa-plus" aria-hidden="true"></i>Add ${noun}</button>
       </aside>
-      <section class="pnt-reference-detail" aria-label="Edit ${noun}">
+      <section class="pnt-reference-detail${program ? " pnt-program-detail" : ""}" aria-label="${program ? "Program details" : "Edit NET action"}">
         <div class="pnt-reference-fields">
-          <label>Name<input class="pnt-reference-name" type="text" required></label>
-          ${program ? `<label>Program class<select class="pnt-program-class"><option value="">Unclassified</option>${programClasses.map(label=>`<option>${label}</option>`).join("")}</select></label>` : ""}
+          ${program ? `<div class="pnt-program-header"><div class="pnt-program-artwork"></div><div class="pnt-program-identity">
+            ${nameField}<label>Program class<select class="pnt-program-class"><option value="">Unclassified</option>${programClasses.map(label=>`<option>${label}</option>`).join("")}</select></label>
+          </div></div>` : nameField}
           <label>Description<textarea class="pnt-reference-description" rows="2" required></textarea></label>
           <label>Effect<textarea class="pnt-reference-effect" rows="2"></textarea></label>
           <div class="pnt-reference-mechanics"></div>
           <button type="button" class="pnt-reference-remove"><i class="fas fa-trash" aria-hidden="true"></i>Remove ${noun}</button>
         </div>
+        ${program ? `<div class="pnt-program-summary" hidden>
+          <div class="pnt-program-header"><img class="pnt-program-artwork" alt=""><div class="pnt-program-identity"><h3></h3><p></p></div></div>
+          <p class="pnt-program-description"></p><p class="pnt-program-effect"></p>
+        </div>` : ""}
         <p class="pnt-reference-empty" hidden></p>
       </section>
     </div>
@@ -126,6 +156,8 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   const list=form.querySelector("nav")!;
   const groups=new Map(Array.from(list.querySelectorAll("details"),tree=>[tree.dataset.group!,tree]));
   const classPicker=form.querySelector<HTMLSelectElement>(".pnt-program-class");
+  const artField=form.querySelector<HTMLElement>(".pnt-reference-fields .pnt-program-artwork");
+  const summary=form.querySelector<HTMLElement>(".pnt-program-summary");
   const groupFor=(entry:Entry)=>groups.get(program ? entry.programClass ?? "Unclassified" : title)!;
   const name=form.querySelector<HTMLInputElement>(".pnt-reference-name")!;
   const description=form.querySelector<HTMLTextAreaElement>(".pnt-reference-description")!;
@@ -138,18 +170,33 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   const matches=(entry:Entry)=>entry.name.toLowerCase().includes(query.trim().toLowerCase());
   const drawDetail=()=>{
     const entry=selected;
+    const locked=!!entry && readOnly(entry);
     if (entry && canRemove(entry)) fields.append(remove);
     else remove.remove();
-    fields.hidden=!entry;
+    fields.hidden=!entry || locked;
     empty.hidden=!!entry;
     empty.textContent=entries.length ? "No matching entries." : "Add a "+noun+" to get started.";
+    if (summary) {
+      summary.hidden=!locked;
+      if (entry && locked) {
+        summary.querySelector("img")!.src=entry.art ?? defaultProgramArtwork(entry) ?? fallbackArtwork;
+        summary.querySelector("h3")!.textContent=entry.name;
+        summary.querySelector(".pnt-program-identity p")!.textContent=entry.programClass ?? "Unclassified";
+        summary.querySelector(".pnt-program-description")!.textContent=entry.description;
+        summary.querySelector(".pnt-program-effect")!.textContent=entry.effect ?? "";
+      }
+    }
     name.disabled=description.disabled=!entry;
     name.value=entry?.name ?? "";
     if (classPicker) classPicker.value=entry?.programClass ?? "";
     description.value=entry?.description ?? "";
     effect.value=entry?.effect ?? "";
     effect.disabled=!entry;
-    mechanics.replaceChildren(...(entry ? [mechanicsEditor(entry,program && !stockMechanics.has(entry.id ?? ""),changed)] : []));
+    artField?.replaceChildren(...(entry && !locked ? [artwork(entry.art ?? undefined,fallbackArtwork,value=>{
+      entry.art=value ?? null;
+      changed();
+    },false,"Choose program artwork")] : []));
+    mechanics.replaceChildren(...(entry && !locked ? [mechanicsEditor(entry,program,changed)] : []));
   };
   const drawList=()=>{
     for (const tree of groups.values()) tree.querySelector(".pnt-reference-entries")!.replaceChildren();
@@ -175,17 +222,16 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
     drawList();drawDetail();
   };
   name.oninput=()=>{
-    if(!selected)return;
+    if(!selected || readOnly(selected))return;
     selected.name=name.value;
     if(!matches(selected))search.value=query="";
     drawList();changed();
   };
   if (classPicker) classPicker.onchange=()=>{
-    if (!selected) return;
+    if (!selected || readOnly(selected)) return;
     selected.programClass=programClasses.find(label=>label===classPicker.value) ?? null;
     const mechanics=selected.mechanics;
-    if (mechanics && !stockMechanics.has(selected.id ?? "") &&
-        (mechanics.check==="none" || mechanics.check==="programAttack")) {
+    if (mechanics && (mechanics.check==="none" || mechanics.check==="programAttack")) {
       const attacker=selected.programClass==="Attacker";
       mechanics.check=attacker ? "programAttack" : "none";
       if (!attacker && !mechanics.targets.includes("self")) mechanics.targets.push("self");
@@ -193,8 +239,8 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
     groupFor(selected).open=true;
     drawList();drawDetail();changed();
   };
-  description.oninput=()=>{if(selected)selected.description=description.value;changed();};
-  effect.oninput=()=>{if(selected)selected.effect=effect.value;changed();};
+  description.oninput=()=>{if(selected && !readOnly(selected)) {selected.description=description.value;changed();}};
+  effect.oninput=()=>{if(selected && !readOnly(selected)) {selected.effect=effect.value;changed();}};
   add.onclick=()=>{
     search.value=query="";
     selected={id:foundry.utils.randomID(),name:"",description:"",effect:"",...(program ? {programClass:selected?.programClass ?? "Booster"} : {})};
@@ -214,8 +260,9 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   };
   drawList();drawDetail();changed();
   function validate() {
-    const names=new Set<string>();
+    const names=new Set(entries.filter(readOnly).map(entry=>entry.name.trim().toLowerCase()));
     for(const entry of entries){
+      if (readOnly(entry)) continue;
       const label=entry.name.trim().toLowerCase();
       if(!label || !entry.description.trim() || names.has(label)){
         selected=entry;
@@ -232,7 +279,9 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
     return true;
   }
   async function save() {
-    const values=entries.map(e=>({...e,name:e.name.trim(),description:e.description.trim(),effect:e.effect?.trim()}));
+    const savedPrograms=program ? new Map((JSON.parse(original) as Entry[]).map(entry=>[entry.id ?? entryId(entry.name),entry])) : undefined;
+    const values=entries.map(e=>readOnly(e) ? savedPrograms!.get(e.id!)! :
+      {...e,name:e.name.trim(),description:e.description.trim(),effect:e.effect?.trim()});
     await saveSetting(key,values,original);
     original=JSON.stringify(values);
     savedEntries=JSON.stringify(entries);
@@ -243,7 +292,7 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
 export function netDefinitions(key:CatalogKey) {
   const entries = game.settings?.get("pneuma-nettools",key) ?? [];
   return entries.filter(entry=>key==="programs" || !retiredNetActions.has(entry.name.trim().toLowerCase()))
-    .map(entry=>prepareEntry(entry,key));
+    .map(entry=>prepareEntry(key==="programs" ? {...entry,art:entry.art ?? defaultProgramArtwork(entry)} : entry,key));
 }
 
 export function registerReferenceSettings(){

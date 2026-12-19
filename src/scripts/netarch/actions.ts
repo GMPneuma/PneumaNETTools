@@ -1,4 +1,5 @@
-import {forward,remoteGM,saveSetting,serialize} from "../gm-edits.js";
+import {forward,remoteGM,serialize} from "../gm-edits.js";
+import { isNetworkColor, NETWORK_COLOR_PATH } from "../network.js";
 import {assertStoredChanges} from "./persistence.js";
 import type {Audience, Discovery, Pulse, APChanges, APDetails} from "./data.js";
 import { activeGM } from "./templates.js";
@@ -12,16 +13,19 @@ export function requireGM() {
 }
 
 export const serverNow = () => Number.isFinite(game.time?.serverTime) ? game.time!.serverTime : Date.now();
-export function colorFor(uuid: string | undefined, scene: Scene | null = canvas!.scene) {
+export function colorFor(uuid: string | undefined, scene: Scene | null = typeof canvas === "undefined" ? null : canvas?.scene ?? null) {
   const local = scene?.flags?.[MODULE_ID]?.unassignedColor;
-  if (!uuid && /^#[\da-f]{6}$/i.test(local ?? "")) return local!;
+  if (!uuid && isNetworkColor(local)) return local;
+  const item = uuid && typeof fromUuidSync === "function" ? fromUuidSync(uuid) : undefined;
+  const identity = item && foundry.utils.getProperty(item, NETWORK_COLOR_PATH);
+  if (isNetworkColor(identity)) return identity;
   return architectureColor(uuid, setting("netarchColors")?.entries ?? []);
 }
 
 export async function saveUnassignedColor(scene: Scene, color: string) {
   requireGM();
   if (scene?.documentName !== "Scene") throw new Error("Choose a scene first.");
-  if (!/^#[\da-f]{6}$/i.test(color ?? "")) throw new Error("Choose a valid color.");
+  if (!isNetworkColor(color)) throw new Error("Choose a valid color.");
   await scene.setFlag(MODULE_ID, "unassignedColor", color);
   assertStoredChanges(scene, {[`flags.${MODULE_ID}.unassignedColor`]: color});
 }
@@ -144,7 +148,7 @@ async function stop(documents: TokenDocument[]) {
   return docs.length;
 }
 
-export async function saveAP(doc: TokenDocument, { name, type, netarch, color }: APDetails) {
+export async function saveAP(doc: TokenDocument, { name, type, netarch, unassignedColor }: APDetails) {
   requireGM();
   if (!isAP(doc)) throw new Error("This token is not an access point.");
   name = String(name ?? "").trim();
@@ -154,14 +158,14 @@ export async function saveAP(doc: TokenDocument, { name, type, netarch, color }:
     const item = await fromUuid(netarch) as Item | null;
     if (item?.documentName !== "Item" || String(item.type) !== "netarch") throw new Error("Choose an existing NET Architecture.");
   }
-  if (netarch && !/^#[\da-f]{6}$/i.test(color ?? "")) throw new Error("Choose a valid Architecture color.");
+  const scene=doc.parent;
+  const changeUnassignedColor=!netarch && unassignedColor!==undefined;
+  if (changeUnassignedColor && (scene?.documentName!=="Scene" || !isNetworkColor(unassignedColor))) throw new Error("Choose a valid unassigned access point color.");
   const updates: Record<string, unknown> = { name, [`flags.${MODULE_ID}.type`]: type, [`flags.${MODULE_ID}.netarch`]: netarch || "" };
   if (type !== apData(doc).type && (accessPointTypes({ includeDisabled: true }).some((entry) => entry.img === doc.texture.src) || TYPES.some((entry) => iconPath(entry.id) === doc.texture.src))) updates["texture.src"] = typeImage(type);
   await doc.update(structuredClone(updates));
   assertStoredChanges(doc, updates);
-  if (netarch) {
-    await saveSetting("netarchColors",{entries:[{uuid:netarch,color}]},undefined,netarch);
-  }
+  if (changeUnassignedColor && scene && colorFor("",scene)!==unassignedColor) await saveUnassignedColor(scene,unassignedColor);
 }
 
 async function controls(documents: TokenDocument[], changes: APChanges, { runner = null }: {runner?: TokenDocument | null} = {}) {

@@ -13,7 +13,7 @@ import { registerPathfinder } from "./pathfinder.js";
 import { registerNetFloorDisplay, registerNetObjectDetection } from "./net-floor-display.js";
 import { registerNetHud } from "./net-hud.js";
 import { claimsTokenHud, configureNetTokenControls, registerNetContext } from "./net-context.js";
-import { registerReferenceSettings } from "./reference-settings.js";
+import { importLegacyProgramArtwork, registerReferenceSettings } from "./reference-settings.js";
 import { registerBackgroundSettings } from "./background-settings.js";
 import { refreshBackgroundChoices } from "./architecture-editor.js";
 import { registerSceneRebuilds } from "./architecture-scene.js";
@@ -29,7 +29,24 @@ import { MODULE_ID } from "./run-channel.js";
 import { registerBlackICE } from "./black-ice.js";
 import { ensureBundledNetActors } from "./bundled-net-actors.js";
 
+declare global {
+  interface SettingConfig {
+    "pneuma-nettools.iconColor": string | null;
+  }
+}
+
+function applyHudIconColor(color: string | null) {
+  document.documentElement.style.setProperty("--pneuma-nettools-hud-icon-color", color || "");
+}
+
 Hooks.once("init", () => {
+  const iconColorField = new foundry.data.fields.ColorField();
+  game.settings!.register<typeof iconColorField, typeof MODULE_ID, "iconColor">(MODULE_ID, "iconColor", {
+    name: "NET Tools HUD icon color",
+    hint: "Set the icon color for NET Tools actions on the token HUD.",
+    scope: "world", config: true, type: iconColorField, default: "#64f1df",
+    onChange: applyHudIconColor,
+  });
   // RED has already applied passive and default-on bonuses when it asks for
   // situational modifiers. Override only the inherited initiative dialog.
   // Both modules can be enabled together or used independently.
@@ -105,9 +122,12 @@ Hooks.once("setup", () => {
 
 const migrateViews = () => { void migratePublicViews().catch(error=>ui.notifications?.error(String(error))); };
 Hooks.once("ready", migrateViews);
+Hooks.once("ready", () => applyHudIconColor(game.settings!.get(MODULE_ID, "iconColor")));
 Hooks.on("userConnected",user=>{if(user.isGM) migrateViews();});
 
 Hooks.once("ready",()=>void readyNetArchScanner().catch(error=>ui.notifications?.error(String(error))));
 const provisionNetActors = () => void ensureBundledNetActors().catch(error => ui.notifications?.error(String(error)));
 Hooks.once("ready", provisionNetActors);
 Hooks.on("userConnected", user => { if (user.isGM) provisionNetActors(); });
+const migrateProgramArtwork = () => void importLegacyProgramArtwork().catch(error=>ui.notifications?.error(String(error)));
+Hooks.once("ready", migrateProgramArtwork);

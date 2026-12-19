@@ -562,7 +562,8 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
   if (contested && !Number.isFinite(rating)) throw Error("Set the defender’s Interface, DEF, or PER before rolling.");
   const ratingLabel=target.program ? "Program DEF" : target.kind==="netrunner" || defense==="interface" ? "Interface" : defense.toUpperCase();
   const sliding=mode==="interfacePerception" && target.id ? scene.tokens.get(target.id) : undefined;
-  if (mode==="interfacePerception" && (target.demon || !sliding || !pursuingIce(sliding,run))) throw Error("Slide requires pursuing non-Demon Black ICE.");
+  if (mode==="interfacePerception" && (target.demon || !sliding || !pursuingIce(sliding,run) ||
+    get(sliding,"flags.pneuma-nettools.iceEngagement.targetIceId"))) throw Error("Slide requires Black ICE pursuing this runner.");
   const rolling=mode!=="none" && mode!=="gm";
   const options=netRollOptions(rolling ? rollInput : undefined);
   return {cost,apply:()=>withNetLuck(resolution ? defender : actor,options.luck,async()=>{

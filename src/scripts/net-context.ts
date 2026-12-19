@@ -1,5 +1,6 @@
 import {gear} from "./deck-gear.js";
 import { activeProgram, nativeProgramClass } from "./native-net.js";
+import { deployedBy } from "./deck-ice.js";
 import { canSeeAccessPoint } from "./access.js";
 import { accessPointInterface, confirmEndRunner, runnerInterface, type InterfaceAction } from "./interface.js";
 import { catalogEntryForToken, objectCatalog } from "./architecture-catalog.js";
@@ -21,7 +22,7 @@ declare module "fvtt-types/configuration" {
 }
 
 type ActionCategory = "programs" | "net" | "movement";
-type MenuAction = InterfaceAction & {disabled?:boolean; gm?:boolean; category?:ActionCategory};
+type MenuAction = InterfaceAction & {disabled?:boolean; gm?:boolean; category?:ActionCategory; iceTarget?:TokenDocument};
 const categories = [
   {id:"programs",label:"Rez Programs",icon:"pnt-rez-glyph"},
   {id:"net",label:"NET Actions",icon:"fa-microchip"},
@@ -40,6 +41,19 @@ function openTokenHUD(token:Token) {
 
 function notify(error:unknown) {
   ui.notifications?.error(error instanceof Error ? error.message : String(error));
+}
+
+async function chooseProgramTarget(name:string, programs:Item[]) {
+  const label=document.createElement("label");
+  const select=document.createElement("select");
+  select.name="program";
+  for (const item of programs) select.add(new Option(item.name,item.id!));
+  label.append("Target program",select);
+  const result:unknown=await foundry.applications.api.DialogV2.wait({
+    window:{title:name},content:label,modal:true,rejectClose:false,
+    buttons:[{action:"cancel",label:"Cancel"},{action:"attack",label:"Attack",default:true,callback:()=>select.value}],
+  });
+  return programs.find(item=>item.id===result)?.id;
 }
 
 function isNetTarget(doc:TokenDocument) {
@@ -92,28 +106,48 @@ function actionPanel(title:string, actions:MenuAction[], onAction?:()=>void) {
   heading.textContent=title;
   const list=document.createElement("ul");
   panel.append(heading,list);
-  for (const entry of actions) {
-    const button=document.createElement("button");
-    button.type="button";
-    button.className="combat-weapon-name ui-control";
-    button.disabled=!!(entry.disabled || entry.reason);
-    if (entry.reason) button.title=entry.reason;
-    const label=document.createElement("span");
-    label.textContent=entry.label;
-    button.append(actionIcon(entry.icon),label);
-    button.addEventListener("click",async event=>{
-      event.stopPropagation();
-      button.disabled=true;
-      onAction?.();
-      try { await entry.action(event); }
-      catch (error) { notify(error); }
-      finally { button.disabled=false; }
-    });
-    const row=document.createElement("li");
-    row.append(button);
-    list.append(row);
+  const targets=new Map<TokenDocument|undefined,MenuAction[]>();
+  for (const action of actions) {
+    const group=targets.get(action.iceTarget);
+    if (group) group.push(action);
+    else targets.set(action.iceTarget,[action]);
+  }
+  for (const [target,group] of targets) {
+    const rows=target ? document.createElement("ul") : list;
+    if (target) {
+      const section=document.createElement("section");
+      section.setAttribute("aria-label",target.name);
+      const label=document.createElement("strong");
+      label.className="combat-heading";
+      label.textContent=target.name;
+      section.append(label,rows);
+      panel.append(section);
+    }
+    for (const entry of group) appendAction(rows,entry,onAction);
   }
   return panel;
+}
+
+function appendAction(list:HTMLUListElement,entry:MenuAction,onAction?:()=>void) {
+  const button=document.createElement("button");
+  button.type="button";
+  button.className="combat-weapon-name ui-control";
+  button.disabled=!!(entry.disabled || entry.reason);
+  if (entry.reason) button.title=entry.reason;
+  const label=document.createElement("span");
+  label.textContent=entry.label;
+  button.append(actionIcon(entry.icon),label);
+  button.addEventListener("click",async event=>{
+    event.stopPropagation();
+    button.disabled=true;
+    onAction?.();
+    try { await entry.action(event); }
+    catch (error) { notify(error); }
+    finally { button.disabled=false; }
+  });
+  const row=document.createElement("li");
+  row.append(button);
+  list.append(row);
 }
 
 function buildNetMenu(root:HTMLElement, title:string, actions:MenuAction[], close:()=>void, reposition:()=>void) {
@@ -157,7 +191,7 @@ function buildNetMenu(root:HTMLElement, title:string, actions:MenuAction[], clos
     select(choice.id);
     reposition();
   });
-  select(choices.find(choice=>choice.id==="net")?.id ?? choices[0]!.id);
+  select(choices[0]!.id);
 }
 
 function nativeHudRows(hud:HTMLElement) {
@@ -293,12 +327,10 @@ function accessPointAt(scene:Scene,user:User,x:number,y:number) {
   }
 }
 
-function demonActions(clicked:TokenDocument):MenuAction[]{
+function demonActions(clicked:TokenDocument,demon:TokenDocument):MenuAction[]{
   const scene=clicked.parent!;
-  const selected=(canvas?.tokens?.controlled ?? []).map(t=>t.document).filter(t=>String(t?.actor?.type)==="demon");
-  const self=String(clicked.actor?.type)==="demon";
-  const demon=self ? clicked : selected.length===1 ? selected[0] : undefined;
-  if(!demon || demon.parent!==scene || !mapFor(scene))return [];
+  const self=clicked===demon;
+  if(demon.parent!==scene || !mapFor(scene))return [];
   const {enlist,run,turn,remaining,reason}=demonStatus(demon);
   const actions:MenuAction[]=[];
   if(self && enlist)actions.push({gm:true,label:"Add to Initiative",icon:"fa-list-ol",action:()=>demonAction(demon)});
@@ -327,7 +359,7 @@ function demonActions(clicked:TokenDocument):MenuAction[]{
     }else if(runner || ["blackice","demon"].includes(String(target.actor?.type).toLowerCase()) ||
       kind==="blackice" || kind==="demon" || kind?.startsWith("ice-") || kind?.startsWith("demon-")){
       add("zap","Zap"+(self ? " · "+target.name : ""));
-      if(runner){
+      if(self && runner){
         const physical=game.scenes?.find(s=>s.uuid===linksFor(scene)?.meatspaceSceneUuid);
         const actor=physical?.tokens.find(t=>t.uuid===runner.bodyUuid)?.actor ?? target.actor;
         for(const item of installedPrograms(actor))if(activeProgram(item) && nativeProgramClass(item)!=="Black ICE")
@@ -360,17 +392,21 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
       }});
     }
   }
-  if(user.isGM)actions.push(...demonActions(token));
   const runners=runnersFor(scene);
   const avatar=runners.find(member=>member.avatarId===token.id);
   const selected=runFor(scene);
-  // A direct click identifies the runner. Acting on an object still requires a selected avatar.
   const controlled=canvas?.tokens?.controlled;
   const avatarDoc=controlled?.length===1 ? controlled[0]?.document : undefined;
-  const actingForPlayer=user.isGM && avatarDoc?.parent===scene && avatarDoc.id===selected?.avatarId && isNetTarget(token);
-  const clickedRunner=user.isGM && directHit ? avatar : undefined;
+  const selectedAvatar=avatarDoc?.parent===scene && avatarDoc.id===selected?.avatarId;
+  if (user.isGM && !selectedAvatar) {
+    if (avatarDoc && String(avatarDoc.actor?.type)==="demon") return [...actions,...demonActions(token,avatarDoc)];
+    if (String(token.actor?.type)==="demon") return [...actions,...demonActions(token,token)];
+  }
+  const actingForPlayer=user.isGM && selectedAvatar && (isNetTarget(token) || !!avatar);
+  // With a runner selected, a different runner under the pointer is a target.
+  const clickedRunner=user.isGM && directHit && !selectedAvatar ? avatar : undefined;
   const run=clickedRunner ?? (selected?.userId===user.id || actingForPlayer ? selected : undefined);
-  if (user.isGM && avatar && (avatar.userId!==user.id || avatar.combatId)) {
+  if (user.isGM && avatar && (!selectedAvatar || avatar.id===run?.id) && (avatar.userId!==user.id || avatar.combatId)) {
     actions.push({gm:true,label:"Grant NET Actions",icon:"fa-plus",action:()=>grantNetActions(scene,avatar.avatarId)});
     if (avatar.userId!==user.id) actions.push({gm:true,label:"End Run",icon:"fa-power-off",action:()=>confirmEndRunner(scene,avatar.id)});
   }
@@ -384,23 +420,40 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
   const objectMarker=tokenObject(token);
   const marker=root ?? objectMarker;
   const target=self ? undefined : token.id ?? undefined;
-  const combatToken=target && !marker ? token : undefined;
   const tag=marker?.kind ?? "";
   const objectKind=tag ? objectCatalog(false).find(entry=>entry.id===tag)?.template ?? tag : tag;
+  const actorType=String(token.actor?.type).toLowerCase();
+  const blackIce=actorType==="blackice" || objectKind==="blackice" || tag.startsWith("ice-");
+  const defender=blackIce || actorType==="demon" || objectKind==="demon" || tag.startsWith("demon");
   const defs=netDefinitions("netActions");
   let programs:ReturnType<typeof netDefinitions>|undefined;
-  const add=(id:string,icon:string,target?:string, program?:Item,label?:string,targetProgram?:string,reason?:string)=>{
+  const add=(id:string,icon:string,target?:string, program?:Item,label?:string,reason?:string,
+    options?:Pick<MenuAction,"iceTarget"|"category"> & {targetProgram?:string; chooseFrom?:Item[]})=>{
     const definition=defs.find(entry=>entry.id===id);
     if (!definition?.mechanics) return;
     const cost=id==="virus" ? 1 : id==="activate-program" ? activityActionCost(id,program,programs) : definition.mechanics.actionCost;
-    actions.push({label:label ?? definition.name,icon,action:()=>runActivity(scene,{id,target,program:program?.id ?? undefined,...(targetProgram ? {targetProgram} : {})},run.id),
+    const {targetProgram,chooseFrom,...menuOptions}=options ?? {};
+    actions.push({label:label ?? definition.name,icon,action:async()=>{
+      const selected=chooseFrom ? await chooseProgramTarget(program!.name,chooseFrom) : targetProgram;
+      if (chooseFrom && !selected) return;
+      await runActivity(scene,{id,target,program:program?.id ?? undefined,...(selected ? {targetProgram:selected} : {})},run.id);
+    },
       disabled:cost!==undefined && budget<cost,reason,
-      category:!target && (id==="activate-program" || id==="deactivate-program") ? "programs" : "net"});
+      category:!target && (id==="activate-program" || id==="deactivate-program") ? "programs" : "net",...menuOptions});
   };
 
-  const enemyPrograms=combatToken ? installedPrograms(combatToken.actor).filter(item=>activeProgram(item) && nativeProgramClass(item)!=="Black ICE") : [];
+  const deployedIce=!self && avatar && room ? scene.tokens.filter(ice=>!!ice.id && !ice.hidden &&
+    !!(ice.object?.isVisible ?? ice.object?.visible) && String(ice.actor?.type).toLowerCase()==="blackice" &&
+    Number(foundry.utils.getProperty(ice.actor!,"system.stats.rez.value"))>0 &&
+    tokenRoom(scene,ice)?.id===room.id && deployedBy(ice)?.run.id===avatar.id) : [];
+  for (const ice of deployedIce) add("zap","fa-bolt",ice.id!,undefined,undefined,undefined,{iceTarget:ice});
+
   const targetFloor = target && tokenRoom(scene,token)?.id;
   const onSameFloor=!!room && targetFloor===room.id;
+  const targetPrograms=avatar && onSameFloor
+    ? installedPrograms(runnerBody(scene,avatar,physical)?.actor ?? token.actor)
+      .filter(item=>!!item.id && nativeProgramClass(item)!=="Black ICE" && activeProgram(item,avatar.session?.programs))
+    : [];
   if (onSameFloor && target) {
     for (const [id,kind,icon] of [["backdoor","password","fa-lock-open"],["eye-dee","file","fa-file"],
       ["control","controlnode","fa-microchip"],["virus","root","fa-bug"]] as const) {
@@ -411,13 +464,13 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
         const own=node?.owner===run.id;
         const combat=run.combatId && game.combats?.get(run.combatId);
         const turn=combat ? [combat.id,combat.round,combat.turn,combat.combatant?.id].join("/") : "";
-        add(id,icon,target,undefined,own ? "Activate Device" : node?.owner ? "Take Control" : "Control",undefined,
+        add(id,icon,target,undefined,own ? "Activate Device" : node?.owner ? "Take Control" : "Control",
           own && node.lastTurn===nodeTurn(turn) ? "This Control Node already activated this turn." : undefined);
       } else if (objectKind===kind && !(id==="backdoor" && passwordInfo(scene))) add(id,icon,target);
     }
-    if (combatToken || tag.startsWith("ice-") || objectKind==="blackice" || tag.startsWith("demon") || objectKind==="demon") add("zap","fa-bolt",target);
-    for (const item of enemyPrograms) add("zap","fa-bolt",target,undefined,"Zap "+item.name,item.id!);
-    if (String(token?.actor?.type)==="blackIce" || tag.startsWith("ice-") || objectKind==="blackice") add("slide","fa-person-running",target);
+    if (avatar || defender) add("zap","fa-bolt",target);
+    if (blackIce && get(token,"iceEngagement.runId")===run.id && !get(token,"iceEngagement.targetIceId"))
+      add("slide","fa-person-running",target);
   }
   if (tag==="password" && !mapFor(scene) && passwordInfo(scene) && !run.opened) {
     actions.push({label:"Backdoor",icon:"fa-lock-open",disabled:budget<=0,action:()=>runCommand(scene,"backdoor",undefined,undefined,undefined,run.id)});
@@ -425,13 +478,13 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
   if (self) {
     add("pathfinder","fa-map");
     const runner=runnerBody(scene,run,physical)?.actor;
-    add("cloak","fa-user-secret",undefined,undefined,undefined,undefined,run.session?.used?.swiftyClean && gear(runner,"swifty") ? "Already used Swifty Clean this run." : undefined);
+    add("cloak","fa-user-secret",undefined,undefined,undefined,run.session?.used?.swiftyClean && gear(runner,"swifty") ? "Already used Swifty Clean this run." : undefined);
     if (room) for (const floor of adjacentRooms(scene,room)) {
       actions.push({label:floor.depth==null ? "Move to floor" : "Move to Floor "+floor.depth+(floor.branch?.toUpperCase() ?? ""),
         icon:"fa-diagram-project",category:"movement",action:()=>runActivity(scene,{id:"move",target:floor.id},run.id)});
     }
   }
-  if (self || onSameFloor) {
+  if (self || onSameFloor || deployedIce.length) {
     const actor=runnerBody(scene,run,physical)?.actor;
     programs=netDefinitions("programs");
     for (const item of installedPrograms(actor)) {
@@ -453,15 +506,24 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
       const reason=limit!==undefined && (run.session?.used[item.id] ?? 0)>=limit
         ? (limit===1 ? "Already rezzed this run." : "This program has reached its use limit for the run.")
         : programActivationBlock(scene,run,item.id);
-      if (programClass==="Attacker" && target && onSameFloor) {
-        const hitsIce=objectKind==="blackice" || objectKind==="demon" || tag.startsWith("ice-") || tag.startsWith("demon") ||
-          !!token && ["blackice","demon"].includes(String(token.actor?.type).toLowerCase());
-        const valid=profile?.mechanics?.targets ?? (foundry.utils.getProperty(item,"system.class")==="antipersonnelattacker" ? ["netrunner"] : ["program","ice"]);
-        if (hitsIce && valid.includes("ice") || combatToken && !hitsIce && valid.includes("netrunner"))
-          add("activate-program","fa-bolt",target,item,"Attack with "+item.name,undefined,reason);
-        if (valid.includes("program")) for (const enemy of enemyPrograms)
-          add("activate-program","fa-bolt",target,item,item.name+" → "+enemy.name,enemy.id!,reason);
-      } else if (self && programClass!=="Attacker") add("activate-program","pnt-rez-glyph",undefined,item,"Rez "+item.name,undefined,reason);
+      if (programClass==="Attacker" && target) {
+        const antiProgram=foundry.utils.getProperty(item,"system.class")==="antiprogramattacker";
+        const valid=profile?.mechanics?.targets ?? (antiProgram ? ["program","ice"] : ["netrunner"]);
+        const label=antiProgram ? item.name : "Attack with "+item.name;
+        if (onSameFloor && (defender ? valid.includes("ice") : avatar && valid.includes("netrunner")))
+          add("activate-program","fa-bolt",target,item,label,reason);
+        if (valid.includes("program") && targetPrograms.length) {
+          add("activate-program","fa-bolt",target,item,item.name,reason,{chooseFrom:targetPrograms});
+          for (const enemy of targetPrograms)
+            add("activate-program","fa-bolt",target,item,item.name+" - "+enemy.name,reason,{targetProgram:enemy.id!});
+        }
+        if (valid.includes("ice")) for (const ice of deployedIce)
+          add("activate-program","fa-bolt",ice.id!,item,label,reason,{iceTarget:ice});
+      } else if (self && programClass!=="Attacker") {
+        const spawn=programClass==="Black ICE";
+        add("activate-program","pnt-rez-glyph",undefined,item,spawn ? "Spawn "+item.name+" (Lying in Wait)" : "Rez "+item.name,
+          reason,spawn ? {category:"net"} : undefined);
+      }
     }
   }
   if (self && !run.resident) {
@@ -637,7 +699,8 @@ export function registerNetContext() {
       const hud=tokenHUD();
       if (hud?.element?.isConnected) void hud.close().catch(notify);
       const run=runFor(scene);
-      const target=hits.find(isNetTarget) ?? hits.find(doc=>doc.id===run?.avatarId) ?? hits[0] ?? scene.tokens.find(doc=>doc.id===run?.avatarId);
+      const hovered=canvas.tokens.hover?.document;
+      const target=(hovered && hits.includes(hovered) ? hovered : hits.at(-1)) ?? scene.tokens.find(doc=>doc.id===run?.avatarId);
       if (!target?.object) return;
       const actions=actionsFor(target,user,hits.includes(target));
       if (!actions.length) return;

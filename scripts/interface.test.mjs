@@ -221,8 +221,8 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
     const rowButton = name=>office.getByRole("button",{name,exact:true});
     assert.equal(await rowButton("Unlink").count(),0);
     assert.equal(await rowButton("View").isDisabled(),true);
-    assert.equal(await rowButton("Jack In").isDisabled(),true);
-    assert.equal(await rowButton("Jack In (Stealth)").isDisabled(),true);
+    assert.equal(await rowButton("No known Access Point in range.").isDisabled(),true);
+    assert.equal(await rowButton("No known Access Point in range. (Stealth)").isDisabled(),true);
     assert.equal(await page.evaluate(()=>canvas.scene===meat && !net.run),true);
     await page.evaluate(()=>{discovered=false;emitHook("updateToken",ap);});
     await office.waitFor({state:"hidden"});
@@ -230,10 +230,10 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
     await page.evaluate(()=>{game.user=gm;emitHook("canvasReady");});
     await office.getByLabel("Require AP").uncheck();
     await page.waitForFunction(()=>net.requireAP===false);
-    assert.equal(await rowButton("Jack In").isDisabled(),true);
+    assert.equal(await rowButton("Select an eligible runner.").isDisabled(),true);
     await page.evaluate(()=>{canvas.tokens.controlled=[{document:body}];emitHook("controlToken",body);});
     await office.getByLabel("Allow Jack In").uncheck();
-    assert.equal(await rowButton("Jack In").isDisabled(),true);
+    assert.equal(await rowButton("The GM has closed this architecture to Jack In.").isDisabled(),true);
     await office.getByLabel("Allow Jack In").check();
     await rowButton("Jack In").click();
     await page.waitForFunction(()=>net.run?.userId===gm.id);
@@ -272,15 +272,15 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
       reachable=true;
       const [,available]=runnerInterface(body);
       return [unavailable.label,unavailable.reason,available.reason];
-    }),["Jack In to Host","No known Access Point in range.",undefined]);
+    }),["No known Access Point in range. · Host","No known Access Point in range.",undefined]);
     await page.evaluate(()=>{blockedSight=true;emitHook("updateWall",{parent:meat});});
     assert.equal(await rowButton("No Line of Sight").isDisabled(),true);
     assert.equal(await rowButton("Jack In").count(),0);
     assert.equal(await page.evaluate(async()=>(await import("/interface.js")).runnerInterface(body)[1].reason),"No Line of Sight");
     await page.evaluate(()=>{blockedSight=false;outOfRange=true;emitHook("updateToken",body);});
-    assert.equal(await rowButton("Jack In (out of range)").isDisabled(),true);
-    assert.equal(await rowButton("Jack In (Stealth)").isDisabled(),true);
-    assert.equal(await page.evaluate(async()=>(await import("/interface.js")).runnerInterface(body)[1].label),"Jack In to Host (out of range)");
+    assert.equal(await rowButton("Out of Range").isDisabled(),true);
+    assert.equal(await rowButton("Out of Range (Stealth)").isDisabled(),true);
+    assert.equal(await page.evaluate(async()=>(await import("/interface.js")).runnerInterface(body)[1].label),"Out of Range · Host");
     await page.evaluate(()=>{
       outOfRange=false;
       const setting=settings.allowStealthNetrunning;
@@ -371,7 +371,7 @@ test("NETTools dashboard binds scene links and routes runner and spectator actio
     assert.equal(await page.getByRole("button",{name:"Jack Out",exact:true}).isEnabled(),true);
     await page.evaluate(()=>{net.run=null;canvas.scene=meat;emitHook("canvasReady");});
     await page.evaluate(()=>{window.reachable=false;emitHook("updateToken",body);});
-    assert.equal(await rowButton("Jack In").isDisabled(),true);
+    assert.equal(await rowButton("No known Access Point in range.").isDisabled(),true);
     assert.equal(await rowButton("View").isDisabled(),true);
     await page.evaluate(()=>{window.reachable=true;emitHook("updateToken",body);});
     await rowButton("Jack In").click();
@@ -477,8 +477,8 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
         "/scripts/access.js": (await readFile(new URL("../dist/scripts/access.js",import.meta.url),"utf8"))
           .replace("export function accessPointOptions(body, user)", "function actualAccessPointOptions(body, user)")
           + "\nexport const accessPointOptions=b=>b===window.bodyToken||b===window.secondNPC?[{accessPoint:apToken,netScene:linkedNet,blockedSight:!!window.apBlocked,outOfRange:!!window.apOutOfRange}]:[];",
-        "/scripts/run.js":"export const missingCards=()=>[], demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, getRunActionReadout=(_scene,member)=>game.user.isGM||game.user.id===member.userId?window.actionReadout:undefined, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a)=>calls.push(a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
-        "/scripts/net-session.js":"export const enteredNetFloors=()=>new Set(), revealedNetFloors=()=>new Set(['room']), avatarRoom=()=>room, tokenRoom=(_scene,_token,position)=>_token.floor??(window.dragFloor&&position?.x>=100?dragFloor:room), adjacentRooms=()=>window.nextFloor?[nextFloor]:[], mapFor=s=>s.layout??(s!==window.meat), tokenObject=token=>token.marker, rootObject=token=>token.root, installedPrograms=()=>window.testPrograms??[], programProfile=(item,defs)=>defs.find(def=>def.id===item.id), activityActionCost=(_id,item)=>item.id==='worm' ? 3 : 1, controlDeviceUuid=async(_scene,claim)=>claim.deviceUuid;",
+        "/scripts/run.js":"export const missingCards=()=>[], demonStatus=()=>({run:{id:'demon-imp'},remaining:2,turn:''}), demonAction=async(token,a)=>calls.push([token.id,a]), getNetActionReadout=()=>window.actionReadout, getRunActionReadout=(_scene,member)=>game.user.isGM||game.user.id===member.userId?window.actionReadout:undefined, runnersFor=s=>s===window.meat?[]:s?.id==='linked-net'?(window.apMembers??[]):[run], jackOutReason=()=>undefined, programActivationBlock=()=>undefined, endRunnerConnection=async()=>{}, clearLinks=()=>{}, createNetArch=()=>{}, deleteNetArch=()=>{}, linkArchitectureHere=()=>{}, suggestedNetArchName=()=>{}, setAccessPointRequired=()=>{}, setJackInAllowed=()=>{}, setPlayerVisibility=()=>{}, visibleToPlayers=()=>true; export const linksFor=s=>s===window.meat?null:({meatspaceSceneUuid:'Scene.body'}), remainingActions=()=>window.netBudget??2, netActionLabel=()=>\x27NET Actions · 2 remaining\x27, grantNetActions=async()=>{}, runFor=s=>s===window.meat||s?.id==='linked-net'?null:run, runCommand=async(_s,id,body,ap)=>calls.push([id,body?.id,ap?.id]), runActivity=async(_s,a,id)=>calls.push(a.target==='intruder-token'?[id,a]:a), availableAccessPoints=b=>b===window.bodyToken?[{accessPoint:apToken,netScene:linkedNet}]:[];",
+        "/scripts/net-session.js":"export const enteredNetFloors=()=>new Set(), revealedNetFloors=()=>new Set(['room']), avatarRoom=()=>room, tokenRoom=(_scene,_token,position)=>_token.floor??(window.dragFloor&&position?.x>=100?dragFloor:room), adjacentRooms=()=>window.nextFloor?[nextFloor]:[], mapFor=s=>s.layout??(s!==window.meat), tokenObject=token=>token.marker, rootObject=token=>token.root, installedPrograms=actor=>actor?.programs??window.testPrograms??[], programProfile=(item,defs)=>defs.find(def=>def.id===item.id), activityActionCost=(_id,item)=>item.id==='worm' ? 3 : 1, controlDeviceUuid=async(_scene,claim)=>claim.deviceUuid;",
         "/scripts/deck-actions.js":"export const smithyOptions=()=>[];",
         "/scripts/net-catalog.js":"export const openNetCatalog=async()=>{};",
         "/scripts/reference-settings.js":"export const netDefinitions=type=>type==='programs'?[{id:'shield',name:'Shield',mechanics:{usesPerRun:1}}]:[{id:'backdoor',name:'Backdoor',mechanics:{actionCost:1}},{id:'virus',name:'Virus',mechanics:{actionCost:1}},{id:'cloak',name:'Cloak',mechanics:{actionCost:1}},{id:'activate-program',mechanics:{actionCost:1}},{id:'deactivate-program',mechanics:{actionCost:1}},{id:'zap',name:'Zap',mechanics:{actionCost:1}}];",
@@ -734,19 +734,20 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await board.click({button:"right",position:{x:20,y:20}});
     assert.deepEqual(await page.getByRole("group",{name:"NET action categories"}).getByRole("button").evaluateAll(
       buttons=>buttons.map(button=>button.getAttribute("aria-label"))),["Rez Programs","NET Actions","Movement"]);
-    assert.equal(await netMenu.getByRole("button",{name:"End Run",exact:true}).isVisible(),true);
+    assert.equal(await category("Rez Programs").getAttribute("aria-expanded"),"true");
     await category("Movement").click();
     assert.equal(await netMenu.getByRole("button",{name:"Move to floor",exact:true}).isEnabled(),true);
     await category("Rez Programs").click();
     assert.equal(await netMenu.getByRole("button",{name:"Rez Shield",exact:true}).isEnabled(),true);
     await category("NET Actions").click();
+    assert.equal(await netMenu.getByRole("button",{name:"End Run",exact:true}).isVisible(),true);
     await netMenu.getByRole("button",{name:"Cloak",exact:true}).click();
     assert.equal(await page.evaluate(()=>calls.at(-1).id),"cloak");
     await page.evaluate(()=>{game.user={id:"runner"};});
     await board.click({button:"right",position:{x:20,y:20}});
-    assert.equal(await netMenu.getByRole("button",{name:"Cloak",exact:true}).isVisible(),true);
+    assert.equal(await category("Rez Programs").getAttribute("aria-expanded"),"true");
+    assert.equal(await netMenu.getByRole("button",{name:"Cloak",exact:true}).count(),0);
     assert.equal(await netMenu.getByRole("button",{name:"Jack Out",exact:true}).count(),0);
-    await category("Rez Programs").click();
     assert.equal(await category("Rez Programs").locator(".pnt-rez-glyph").count(),1);
     assert.deepEqual(await netMenu.getByRole("button").allTextContents(),["Rez Shield","Derez Flak","Rez Worm"]);
     assert.equal(await netMenu.getByRole("button",{name:"Rez Shield"}).isEnabled(),true);
@@ -802,7 +803,7 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.equal(await netMenu.count(),0);
     await page.evaluate(()=>{run.session={used:{shield:1,worm:1}};});
     await board.click({button:"right",position:{x:250,y:60}});
-    await category("Rez Programs").click();
+    assert.equal(await category("Rez Programs").getAttribute("aria-expanded"),"true");
     assert.equal(await netMenu.getByRole("button",{name:"Rez Shield"}).isDisabled(),true);
     assert.equal(await netMenu.getByRole("button",{name:"Rez Shield"}).getAttribute("title"),"Already rezzed this run.");
     assert.equal(await netMenu.getByRole("button",{name:"Rez Worm"}).isDisabled(),true,"the program costs more than the two available actions");
@@ -814,6 +815,85 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.equal(await netMenu.getByRole("button",{name:"Backdoor",exact:true}).count(),0);
     await netMenu.getByRole("button",{name:"Move to floor",exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>calls.at(-1)),{id:"move",target:"next"});
+    await page.evaluate(()=>{
+      window.previousUser=game.user;
+      game.user={id:"gm",isGM:true};
+      const scene=canvas.scene;
+      const system="cyberpunk-red-core";
+      const intruder={id:"intruder",avatarId:"intruder-token",userId:"intruding-player",resident:true,bodyUuid:"Scene.net.Token.intruder-token"};
+      const program={uuid:"Actor.intruder.Item.wisp",name:"Wisp",system:{class:"blackice",isRezzed:true},
+        flags:{[system]:{biTokenId:"wisp-token"}}};
+      const deck={id:"intruder-deck",getInstalledItems:()=>[program]};
+      scene.flags["pneuma-nettools"].run.members.push(intruder);
+      const runner=attach(scene,{id:intruder.avatarId,uuid:intruder.bodyUuid,name:"Intruder",
+        actor:{getEquippedCyberdeck:()=>deck,programs:[program,
+          {id:"enemy-armor",name:"Armor",system:{class:"defender",isRezzed:true}},
+          {id:"enemy-shield",name:"Shield",system:{class:"defender",isRezzed:true}},
+          {id:"enemy-worm",name:"Worm",system:{class:"booster",isRezzed:false}},
+        ]}},{x:310,y:200,w:40,h:40});
+      const wisp=attach(scene,{id:"wisp-token",name:"Wisp",actor:{type:"blackIce",system:{stats:{rez:{value:10}}}},
+        flags:{[system]:{netrunnerTokenId:runner.id,sourceCyberdeckId:deck.id,programUUID:program.uuid}}},{x:310,y:200,w:40,h:40});
+      scene.tokens.push(runner,wisp);
+      canvas.tokens.hover=runner.object;
+      canvas.tokens.controlled=[avatarToken.object];
+      run.id="defender";
+      window.testPrograms.push(
+        {id:"hellbolt",name:"Hellbolt",system:{class:"antipersonnelattacker",isRezzed:false}},
+        {id:"sword",name:"Sword",system:{class:"antiprogramattacker",isRezzed:false}},
+        {id:"raven",name:"Raven",system:{class:"blackice",isRezzed:false}},
+      );
+    });
+    await board.click({button:"right",position:{x:330,y:220}});
+    assert.equal(await netMenu.getAttribute("aria-label"),"Intruder");
+    const runnerActions=netMenu.locator(":scope > ul");
+    const wispActions=netMenu.getByRole("region",{name:"Wisp",exact:true});
+    assert.deepEqual(await runnerActions.getByRole("button").allTextContents(),["Zap","Attack with Hellbolt","Sword","Sword - Armor","Sword - Shield"]);
+    assert.deepEqual(await wispActions.getByRole("button").allTextContents(),["Zap","Sword"]);
+    await runnerActions.getByRole("button",{name:"Zap",exact:true}).click({timeout:2000});
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),["defender",{id:"zap",target:"intruder-token",program:undefined}]);
+    await board.click({button:"right",position:{x:330,y:220}});
+    await netMenu.getByRole("button",{name:"Attack with Hellbolt",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),["defender",{id:"activate-program",target:"intruder-token",program:"hellbolt"}]);
+    await board.click({button:"right",position:{x:330,y:220}});
+    await runnerActions.getByRole("button",{name:"Sword - Shield",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),["defender",{id:"activate-program",target:"intruder-token",program:"sword",targetProgram:"enemy-shield"}]);
+    await page.evaluate(()=>{
+      foundry.applications.api.DialogV2={async wait({content,buttons}){
+        content.querySelector("select").value="enemy-armor";
+        return buttons.find(button=>button.action==="attack").callback();
+      }};
+    });
+    await board.click({button:"right",position:{x:330,y:220}});
+    await runnerActions.getByRole("button",{name:"Sword",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),["defender",{id:"activate-program",target:"intruder-token",program:"sword",targetProgram:"enemy-armor"}]);
+    await board.click({button:"right",position:{x:330,y:220}});
+    await wispActions.getByRole("button",{name:"Zap",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),{id:"zap",target:"wisp-token",program:undefined});
+    await page.evaluate(()=>{canvas.scene.tokens.get("wisp-token").floor={id:"other-floor"};});
+    await board.click({button:"right",position:{x:330,y:220}});
+    assert.equal(await wispActions.count(),0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(()=>{delete canvas.scene.tokens.get("wisp-token").floor;});
+    await page.evaluate(()=>{canvas.tokens.hover=canvas.scene.tokens.get("wisp-token").object;});
+    await board.click({button:"right",position:{x:330,y:220}});
+    assert.equal(await netMenu.getAttribute("aria-label"),"Wisp");
+    assert.deepEqual(await netMenu.getByRole("button").allTextContents(),["Zap","Sword"]);
+    await netMenu.getByRole("button",{name:"Sword",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),{id:"activate-program",target:"wisp-token",program:"sword"});
+    await board.click({button:"right",position:{x:20,y:20}});
+    await category("NET Actions").click();
+    await netMenu.getByRole("button",{name:"Spawn Raven (Lying in Wait)",exact:true}).click();
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1)),{id:"activate-program",target:undefined,program:"raven"});
+    await page.evaluate(()=>{
+      game.user=previousUser;
+      canvas.scene.tokens.splice(-2);
+      delete canvas.tokens.hover;
+      delete foundry.applications.api.DialogV2;
+      canvas.tokens.controlled=[];
+      delete run.id;
+      canvas.scene.flags["pneuma-nettools"].run.members.pop();
+      window.testPrograms.splice(-3);
+    });
     await page.evaluate(()=>{
       window.previousUser=game.user;
       game.user={id:"gm",isGM:true};
@@ -867,6 +947,10 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     const fallback=hud.locator(":scope > .col.right > .pnt-interface-column");
     const combatInterface=hud.locator("[data-self-cth] > .pnt-interface-control + [data-self-settings-toggle]");
     assert.equal(await fallback.getByRole("button",{name:"Interface",exact:true}).count(),1);
+    const interfaceIcon=hud.locator(".pnt-interface-control > .control-icon > svg");
+    assert.equal(await interfaceIcon.evaluate(icon=>getComputedStyle(icon).color),"rgb(100, 241, 223)");
+    await page.evaluate(()=>document.documentElement.style.setProperty("--pneuma-nettools-hud-icon-color","#123456"));
+    assert.equal(await interfaceIcon.evaluate(icon=>getComputedStyle(icon).color),"rgb(18, 52, 86)");
     await page.evaluate(()=>addCombatHud(document.getElementById("token-hud"),bodyToken));
     assert.equal(await combatInterface.count(),1);
     assert.equal(await fallback.count(),0);
@@ -875,6 +959,9 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.equal(await fallback.count(),0);
     assert.equal(await hud.getByRole("button",{name:"Interface",exact:true}).count(),1);
     await open();
+    assert.equal(await menu.getByRole("button",{name:"Jack In to Office",exact:true}).locator("i")
+      .evaluate(icon=>getComputedStyle(icon).color),"rgb(18, 52, 86)");
+    await page.evaluate(()=>document.documentElement.style.removeProperty("--pneuma-nettools-hud-icon-color"));
     assert.deepEqual(await menu.getByRole("button").allTextContents(),
       ["Scanner","Jack In to Office","Jack In (Stealth) to Office","Jack In to Warehouse","Jack In (Stealth) to Warehouse"]);
     await menu.getByRole("button",{name:"Scanner",exact:true}).click();
@@ -955,22 +1042,23 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     await open();
     const blocked=menu.getByRole("button",{name:"No Line of Sight",exact:true});
     assert.equal(await blocked.isDisabled(),true);
-    assert.equal(await menu.getByRole("button",{name:"Jack In (Stealth)",exact:true}).isDisabled(),true);
+    assert.equal(await blocked.locator("span").evaluate(label=>getComputedStyle(label).whiteSpace),"normal");
+    assert.equal(await menu.getByRole("button",{name:"No Line of Sight (Stealth)",exact:true}).isDisabled(),true);
     assert.equal(await menu.getByRole("button",{name:"Jack In",exact:true}).count(),0);
     await page.evaluate(()=>{window.apBlocked=false;window.apOutOfRange=true;});
     await board.click({button:"right",position:{x:92,y:62}});
     await open();
-    const outOfRange=menu.getByRole("button",{name:"Jack In (out of range)",exact:true});
+    const outOfRange=menu.getByRole("button",{name:"Out of Range",exact:true});
     assert.equal(await outOfRange.isDisabled(),true);
     assert.equal(await outOfRange.evaluate(button=>getComputedStyle(button).opacity),"0.5");
     await page.evaluate(()=>{window.apOutOfRange=false;});
-    assert.equal(await page.evaluate(async()=>{
+    assert.deepEqual(await page.evaluate(async()=>{
       const {accessPointInterface}=await import("/scripts/interface.js");
       canvas.tokens.controlled=[{document:{parent:meat,id:"unavailable",flags:{}}}];
-      const reason=accessPointInterface(apToken,game.user)[0].reason;
+      const {label,reason}=accessPointInterface(apToken,game.user)[0];
       canvas.tokens.controlled=[];
-      return reason;
-    }),"Select an eligible Netrunner in range.");
+      return [label,reason];
+    }),["Select a runner you control.","Select a runner you control."]);
     await board.click({button:"right",position:{x:92,y:62}});
     await open();
     await menu.getByRole("button",{name:"Jack In",exact:true}).click();
@@ -1382,6 +1470,100 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
       canvas.scene=linkedNet;
       emitHook("canvasReady");
     });
+    if (await panelToggle.getAttribute("aria-expanded")==="true") await panelToggle.click();
+    await page.evaluate(()=>{
+      window.companionModules=game.modules;
+      game.modules=new Map();
+      for (const [id,style] of [
+        ["scene-controls","left:8px;top:12px;width:60px;height:290px"],
+        ["scene-navigation","left:80px;top:16px;width:360px;height:90vh"],
+        ["sidebar","right:0;top:0;width:320px;height:100vh"],
+      ]) {
+        const element=document.createElement("div");
+        element.id=id;
+        element.style.cssText="position:fixed;pointer-events:none;"+style;
+        document.body.append(element);
+      }
+      document.getElementById("scene-navigation").innerHTML='<button id="scene-navigation-expand" style="pointer-events:auto">Toggle scenes</button>'+
+        '<ul id="scene-navigation-active"><li>Reception 1</li></ul><ul id="scene-navigation-inactive"><li>Office</li></ul>';
+      const expand=document.getElementById("scene-navigation-expand");
+      expand.onclick=()=>{document.getElementById("scene-navigation-inactive").hidden=true;};
+      emitHook("canvasReady");
+    });
+    const standalone=page.locator("body > .pnt-net-hud-toggle");
+    await page.waitForFunction(()=>{
+      const rect=document.querySelector("body > .pnt-net-hud-toggle")?.getBoundingClientRect();
+      return rect?.top===16 && rect.left===76;
+    });
+    await standalone.click();
+    await page.waitForFunction(()=>{
+      const button=document.querySelector("body > .pnt-net-hud-toggle")?.getBoundingClientRect();
+      const panel=document.querySelector("#pnt-net-action-hud")?.getBoundingClientRect();
+      const nav=document.getElementById("scene-navigation").getBoundingClientRect();
+      return button && panel?.left===button.left && panel?.top===button.bottom+8 && nav.left>=panel.right+8;
+    });
+    await page.getByRole("button",{name:"Toggle scenes"}).click();
+    assert.equal(await page.locator("#scene-navigation-inactive").isVisible(),false);
+    await page.setViewportSize({width:800,height:720});
+    await page.waitForFunction(()=>{
+      const nav=document.getElementById("scene-navigation").getBoundingClientRect();
+      const sidebar=document.getElementById("sidebar").getBoundingClientRect();
+      const panel=document.getElementById("pnt-net-action-hud").getBoundingClientRect();
+      return nav.left>=panel.right+8 && nav.right<=sidebar.left-8 && nav.width>0;
+    });
+    await page.setViewportSize({width:1280,height:720});
+    await page.evaluate(()=>{
+      for (const [id,top,height] of [["pneuma-eye-hud",70,48],["pneuma-eye-attachments",118,24]]) {
+        const element=document.createElement("div");
+        element.id=id;
+        element.style.cssText="position:fixed;left:76px;width:130px;top:"+top+"px;height:"+height+"px";
+        document.body.append(element);
+      }
+    });
+    const belowBiomonitor=top=>page.waitForFunction(top=>{
+      const button=document.querySelector("body > .pnt-net-hud-toggle").getBoundingClientRect();
+      const panel=document.getElementById("pnt-net-action-hud").getBoundingClientRect();
+      return button.top===top && panel.top===button.bottom+8;
+    },top);
+    await belowBiomonitor(150);
+    if (combatCSS) {
+      await page.evaluate(()=>{
+        const nav=document.getElementById("scene-navigation");
+        nav.classList.add("pneuma-biomonitor-navigation-shifted");
+        nav.style.setProperty("--pneuma-biomonitor-navigation-offset","420px");
+        nav.style.setProperty("--pneuma-biomonitor-navigation-width","160px");
+      });
+      await page.waitForFunction(()=>{
+        const nav=document.getElementById("scene-navigation").getBoundingClientRect();
+        return nav.left===500 && nav.width===160;
+      });
+      await page.evaluate(()=>{
+        const nav=document.getElementById("scene-navigation");
+        nav.classList.remove("pneuma-biomonitor-navigation-shifted");
+        nav.style.removeProperty("--pneuma-biomonitor-navigation-offset");
+        nav.style.removeProperty("--pneuma-biomonitor-navigation-width");
+      });
+    }
+    await page.evaluate(()=>{document.getElementById("pneuma-eye-attachments").hidden=true;});
+    await belowBiomonitor(126);
+    await page.evaluate(()=>{document.getElementById("pneuma-eye-hud").style.height="80px";});
+    await belowBiomonitor(158);
+    await page.evaluate(()=>{document.getElementById("pneuma-eye-hud").hidden=true;});
+    await belowBiomonitor(16);
+    await standalone.click();
+    await page.evaluate(()=>{
+      document.getElementById("scene-controls").style.width="84px";
+    });
+    await page.waitForFunction(()=>document.querySelector("body > .pnt-net-hud-toggle")?.getBoundingClientRect().left===100);
+    await page.evaluate(()=>{
+      game.modules=companionModules;
+      emitHook("canvasReady");
+    });
+    await page.waitForFunction(()=>document.getElementById("scene-navigation").getBoundingClientRect().left===80);
+    await page.evaluate(()=>{
+      for (const id of ["scene-controls","scene-navigation","sidebar","pneuma-eye-hud","pneuma-eye-attachments"])
+        document.getElementById(id).remove();
+    });
     for (const shared of sources.has("/combat-cards.js") ? [false,true] : [false]) {
       await page.evaluate(async(shared)=>{
         document.getElementById("resolved-net-roll")?.remove();
@@ -1533,7 +1715,7 @@ test("rezzed program strips expand around visible runners and track native REZ",
       const path=new URL(route.request().url()).pathname;
       if (path==="/") return route.fulfill({contentType:"text/html",body:"<canvas id='board' width='800' height='550'></canvas>"});
       if (path==="/scripts/run.js") return route.fulfill({contentType:"application/javascript",body:"export const runnersFor=()=>[{avatarId:'avatar',bodyUuid:'body'}];"});
-      if (path==="/scripts/reference-settings.js") return route.fulfill({contentType:"application/javascript",body:"export const netDefinitions=()=>[{name:'Speedy',effect:'Adds Speed.'}];"});
+      if (path==="/scripts/reference-settings.js") return route.fulfill({contentType:"application/javascript",body:"export const netDefinitions=()=>[{name:'Speedy',effect:'Adds Speed.',art:'/icons/catalog-speedy.svg'}];"});
       if (path.startsWith("/icons/")) return route.fulfill({contentType:"image/svg+xml",body:"<svg xmlns='http://www.w3.org/2000/svg'/>"});
       return route.fulfill({contentType:path.endsWith(".css")?"text/css":"application/javascript",
         body:await readFile(new URL("../dist"+path,import.meta.url))});
@@ -1569,6 +1751,8 @@ test("rezzed program strips expand around visible runners and track native REZ",
     await indicators.nth(2).waitFor();
     await page.waitForFunction(()=>document.querySelector(".pnt-rez-strip")?.getBoundingClientRect().left===250);
     assert.equal(await indicators.count(),3);
+    assert.equal(await indicators.first().locator("img").getAttribute("src"),"/icons/catalog-speedy.svg");
+    assert.equal(await indicators.nth(2).locator("img").getAttribute("src"),"icons/svg/item-bag.svg");
     assert.match(await indicators.nth(1).getAttribute("aria-label"),/Speedy · REZ 4\/8/);
     assert.equal(await indicators.nth(1).locator(".pnt-rez-meter span").evaluate(node=>node.style.width),"50%");
     assert.ok((await indicators.first().boundingBox()).y>290);
@@ -1580,6 +1764,28 @@ test("rezzed program strips expand around visible runners and track native REZ",
     assert.match(await indicators.first().locator(".pnt-rez-details").innerText(),/Adds Speed/);
     await page.mouse.move(650,450);
     await page.waitForFunction(()=>!document.querySelector(".pnt-rez-strip").dataset.expanded);
+    await page.evaluate(()=>{
+      for (let index=0;index<4;index++) programs.push({...programs[0],id:"extra-"+index});
+      emit("createItem",programs.at(-1));
+    });
+    await indicators.nth(6).waitFor();
+    const positions=await indicators.evaluateAll(nodes=>nodes.map(node=>[
+      parseFloat(node.style.getPropertyValue("--rez-strip-x")),
+      parseFloat(node.style.getPropertyValue("--rez-strip-y")),
+    ]));
+    assert.equal(new Set(positions.slice(0,3).map(([,y])=>y)).size,1);
+    assert.deepEqual(positions.slice(3,6).map(([x])=>x),positions.slice(0,3).map(([x])=>x));
+    assert.ok(positions.slice(3,6).every(([,y])=>y===positions[3][1] && y>positions[0][1]));
+    assert.equal(positions[6][0],0,"the partial third row is centered");
+    assert.ok(positions[6][1]>positions[3][1]);
+    await page.mouse.move(250,250+positions[3][1]);
+    await page.waitForFunction(()=>document.querySelector(".pnt-rez-strip").dataset.expanded==="true");
+    await page.mouse.move(650,450);
+    await page.evaluate(()=>{
+      const removed=programs.splice(-4);
+      emit("deleteItem",removed[0]);
+    });
+    await page.waitForFunction(()=>document.querySelectorAll(".pnt-rez-program").length===3);
     const initialReads=await page.evaluate(()=>deckReads);
     await page.evaluate(async()=>{
       emit("sightRefresh");emit("canvasPan");emit("refreshToken",avatar.object);
@@ -1606,6 +1812,24 @@ test("rezzed program strips expand around visible runners and track native REZ",
     assert.equal(await page.locator('[data-token="other"]').isHidden(),true);
     await page.evaluate(async()=>{other.object.isVisible=true;emit("sightRefresh");await new Promise(requestAnimationFrame);});
     assert.equal(await page.evaluate(()=>deckReads),initialReads+2);
+    const otherStrip=page.locator('.pnt-rez-strip[data-token="other"]');
+    await page.evaluate(()=>{
+      other.object.center={x:250,y:190};
+      emit("refreshToken",other.object);
+    });
+    await page.waitForFunction(()=>document.querySelector('[data-token="other"]').style.top==="190px");
+    await page.mouse.move(250,250);
+    await page.waitForFunction(()=>document.querySelector('[data-token="avatar"]').dataset.expanded==="true");
+    await page.mouse.move(250,195);
+    assert.equal(await avatar.getAttribute("data-expanded"),"true");
+    assert.equal(await otherStrip.getAttribute("data-expanded"),null);
+    assert.ok(await avatar.evaluate(el=>Number(getComputedStyle(el).zIndex)) >
+      await otherStrip.evaluate(el=>Number(getComputedStyle(el).zIndex)));
+    await indicators.first().hover();
+    assert.match(await indicators.first().locator(".pnt-rez-details").innerText(),/Adds Speed/);
+    await page.mouse.move(250,151);
+    assert.equal(await avatar.getAttribute("data-expanded"),null);
+    assert.equal(await otherStrip.getAttribute("data-expanded"),"true");
     await page.evaluate(()=>{ avatar.object.center.x=300; emit("refreshToken",avatar.object); });
     await page.waitForFunction(()=>document.querySelector('[data-token="avatar"]').style.left==="300px");
     await page.evaluate(()=>emit("canvasTearDown"));

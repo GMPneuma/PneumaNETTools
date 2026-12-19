@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0 - 2026-12-19
+
+- Add configurable network colors, inherited Access Point colors, and shortcuts to create or edit the assigned NetArch.
+- Color-code Architecture floor links and show Black ICE actor stats in the catalog and on floor cards. Configure alternate artwork for deck-spawned Black ICE.
+- Automatically register pre-placed NetArch owners as jacked in and give eligible defenders and Demons initiative when an intruder joins. Keep native Black ICE from pursuing NetArch owners.
+- Keep standalone NetRunner controls below the Biomonitor and reserve space for Foundry's scene selector. Open the top available self-right-click category by default.
+- Target the clicked runner or Black ICE, list deployed ICE and active programs separately, and add direct Sword and Banhammer program targets plus a target picker.
+- Trigger waiting anti-program Black ICE when enemy programs or Black ICE enter its floor. Add self-right-click spawning for deck Black ICE.
+- Wrap rezzed program icons into rows of three. Keep the hovered orbit above neighboring strips and open while moving between its icons.
+- Use artwork directly in the Programs catalog and migrate custom portraits from older bundled program actors.
+
 ## 0.6.4 - 2026-12-18
 
 - Roll initiative automatically when a runner joins an active Meatspace encounter. Preserve the current turn and charge the entry cost on the runner's first turn.

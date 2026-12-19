@@ -69,7 +69,8 @@
 .pnt-editor-config { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:12px; }
 .pnt-editor-config section { grid-template-columns:minmax(0,1fr); gap:8px; padding:12px; }
 .pnt-editor-config .pnt-appearance { grid-template-columns:minmax(0,1fr) 4rem; gap:8px 12px; }
-.pnt-network > .pnt-header-field { align-content:start; }
+.pnt-network-identity { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) max-content; gap:8px; }
+.pnt-network-identity input[type="color"] { width:3rem; }
 .pnt-welcome-field, .pnt-composer { min-width:0; }
 .pnt-welcome-field { grid-column:1/-1; }
 .pnt-composer { display:grid; grid-template-columns:minmax(0,1fr); }
@@ -185,7 +186,18 @@
 .pnt-map-plot, .pnt-map-lanes { display: grid; grid-template-rows: repeat(var(--pnt-rows), 3.35rem); align-items: center; }
 .pnt-map-lanes { font-size: .8rem; }
 .pnt-map-plot { position: relative; grid-template-columns: repeat(var(--pnt-columns), 5rem); justify-items: center; }
-.pnt-map-plot > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.5; opacity: .65; pointer-events: none; }
+.pnt-map-plot > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; pointer-events: none; }
+.pnt-map-layout [data-branch="a"] { --pnt-branch-color: color-mix(in srgb, currentColor 65%, transparent); }
+.pnt-map-layout [data-branch="b"] { --pnt-branch-color: #3978df; }
+.pnt-map-layout [data-branch="c"] { --pnt-branch-color: #c47113; }
+.pnt-map-layout [data-branch="d"] { --pnt-branch-color: #018d82; }
+.pnt-map-layout [data-branch="e"] { --pnt-branch-color: #a453cc; }
+.pnt-map-layout [data-branch="f"] { --pnt-branch-color: #d24368; }
+.pnt-map-layout [data-branch="g"] { --pnt-branch-color: #758c18; }
+.pnt-map-layout [data-branch="h"] { --pnt-branch-color: #008bad; }
+.pnt-map-plot > svg path { stroke: var(--pnt-branch-color, currentColor); stroke-width: 2; stroke-linejoin: round; }
+.pnt-map-lanes [data-branch] { display: flex; align-items: center; gap: .35rem; }
+.pnt-map-lanes [data-branch]::before { content: ""; width: .6rem; height: 3px; background-color: var(--pnt-branch-color, currentColor); }
 .pnt-editor-shell .pnt-floor-select {
   position: relative;
   display: flex;
@@ -383,6 +395,7 @@
   gap: 12px;
   align-items: center;
 }
+.net-player-ice-art { grid-template-columns: 3rem minmax(0, 1fr); }
 .net-catalog-art { position: relative; width: 100%; }
 .net-catalog-art button.net-catalog-thumbnail {
   display: block;
@@ -616,11 +629,21 @@
   text-align: start; line-height: 1.25; overflow-wrap: anywhere;
 }
 .pnt-reference-list button:hover { background: color-mix(in srgb,currentColor 9%,transparent); }
+.pnt-net-catalog .pnt-reference-list button { display: block; text-align: start; }
 .pnt-reference-list button[aria-current="true"] {
   border-inline-start-color: var(--ref-accent); background: color-mix(in srgb,var(--ref-accent) 18%,transparent); font-weight: 700;
 }
 .pnt-reference-detail { overflow-y: auto; min-width: 0; padding: clamp(12px,3cqw,24px); }
 .pnt-reference-fields { display: grid; gap: 12px; }
+.pnt-program-detail { padding: clamp(10px, 2cqw, 16px); }
+.pnt-program-detail .pnt-reference-fields, .pnt-program-summary { display: grid; gap: 8px; }
+.pnt-program-detail .pnt-reference-fields[hidden], .pnt-program-summary[hidden] { display: none; }
+.pnt-program-header { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); align-items: center; gap: 12px; }
+.pnt-program-header img.pnt-program-artwork { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.pnt-program-identity { min-width: 0; display: grid; gap: 4px; }
+.pnt-program-summary :is(h3, p) { margin: 0; white-space: pre-line; }
+.pnt-program-summary p:empty { display: none; }
+.pnt-program-effect { font-weight: 600; }
 .pnt-reference-fields[hidden], .pnt-reference-empty[hidden] { display: none; }
 .pnt-reference-fields label { display: grid; gap: 3px; font-weight: 600; min-width: 0; }
 .pnt-reference-fields :is(input,textarea) { width: 100%; min-width: 0; }
@@ -662,7 +685,13 @@
 #token-hud .pnt-interface-control > .control-icon > svg {
   width: 1em;
   height: 1em;
-  color: var(--pneuma-cth-icon-color, currentColor);
+}
+#token-hud .pnt-interface-control > .control-icon > svg,
+#token-hud .pneuma-ap-action > i,
+.pnt-interface-menu .combat-weapon-name > i,
+#pnt-net-menu-root .pnt-net-categories > button > i,
+:is(#token-hud, .pneuma-combat-menu-host) button[data-net-entry] > i {
+  color: var(--pneuma-nettools-hud-icon-color, #64f1df);
 }
 #token-hud .pneuma-self-menu.pnt-interface-menu {
   position: absolute;
@@ -691,6 +720,10 @@
 #token-hud .pnt-interface-menu .combat-weapon-name:disabled {
   opacity: .5;
   cursor: default;
+}
+#token-hud .pnt-interface-menu .combat-weapon-name:disabled > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 #token-hud .pnt-interface-column .pnt-interface-menu,
 :where(#pnt-net-menu-root) .pneuma-combat-menu {
@@ -848,8 +881,8 @@ body > .pnt-net-hud-toggle {
   position: fixed;
   pointer-events: auto;
   z-index: 71;
-  left: 12px;
-  bottom: 110px;
+  left: var(--pnt-standalone-left, 12px);
+  top: var(--pnt-standalone-top, 16px);
   width: 36px;
   height: 36px;
   background: #0b1b24;
@@ -910,6 +943,11 @@ body > .pnt-net-hud-toggle {
 
 #pnt-scene-switch button:disabled { opacity: .55; }
 
+:is(#scene-navigation, #navigation).pnt-scene-navigation-shifted {
+  translate: max(var(--pnt-navigation-offset, 0px), var(--pneuma-biomonitor-navigation-offset, 0px)) 0;
+  max-width: min(var(--pnt-navigation-width, 100vw), var(--pneuma-biomonitor-navigation-width, 100vw));
+  min-width: 0;
+}
 #pnt-net-action-hud, dialog.pnt-terminal[open] {
   position: fixed;
   z-index: 70;
@@ -1017,6 +1055,7 @@ dialog.pnt-terminal pre[data-full-line]::after { margin-left:-1ch; height:2px; }
   z-index: 20;
   pointer-events: none;
 }
+.pnt-rez-strip[data-expanded] { z-index: 21; }
 
 .pnt-rez-program {
   position: absolute;
@@ -1101,7 +1140,8 @@ dialog.pnt-terminal pre[data-full-line]::after { margin-left:-1ch; height:2px; }
   .pnt-rez-program[data-retiring] { animation: none; opacity: 0; }
 }
 
-.pnt-reference-fields label.pnt-gear-enable { display: flex; align-items: center; gap: 8px; }
+.pnt-reference-fields label.pnt-gear-enable { display: flex; justify-self: start; align-items: center; gap: 8px; white-space: nowrap; }
+.pnt-reference-fields .pnt-gear-enable input[type="checkbox"] { flex: none; width: auto; margin: 0; }
 .pnt-reference-fields .pnt-gear-value[hidden], .pnt-reference-list button[hidden] { display: none; }
 .pnt-gear-effect { border-inline-start: 3px solid var(--ref-accent); padding: 8px 12px; }
 .pnt-entry-options { display: flex; flex-wrap: wrap; gap: 5px; padding: 5px; }

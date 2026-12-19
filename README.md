@@ -28,6 +28,8 @@ For direct entry, enable **Allow Jack In** and turn off **Require AP**. Select t
 
 ## Access Points and Scanner
 
+**Configure Settings > Pneuma's NETTools > NET Tools HUD icon color** sets the color of Interface, Access Point, and NET action icons. The default is cyan.
+
 Choose **Scene > Place Access Point** in the NetArch editor, select a type, then click the linked physical map. Escape cancels placement. The marker starts hidden and linked. You can also drag a template from **Actors > NETTools > Access Points** and assign the NetArch in the AP editor.
 
 Use **Token Controls > NET Tools - Access Points** to manage discoveries, labels and pulses. Scanner is a Meat Action. Its native roll card lets the GM open discovery controls. See the [Scanner guide](docs/netarch/README.md) for private reveals, bulk changes and macros.
@@ -45,6 +47,8 @@ Open a native NET Architecture item and click **Edit NET Architecture**. A GM ca
 **Architecture** opens first. Switch to **Defenders / Watchers** for Owners and Demons or **Configuration** for network identity, music, scene artwork and Pathfinder. Edits stay in the draft as you switch tabs. A dot beside the name marks unsaved changes. **Save** applies all tabs together.
 
 Under **Network Identity**, set a player-facing **Public Name**. The GM dashboard keeps the original item name. The NetArch item icon and public name appear above NET Actions and in the welcome terminal. Existing custom logos remain until you choose an icon in the editor header. This updates the logo immediately and leaves Root artwork unchanged. On Jack In, a nonblank **Welcome Message** opens a private terminal for the runner. These settings take effect on Save without rebuilding the map.
+
+**Network color** sets the color of every linked Access Point. The Access Point editor shows that color and has an **Edit** button for the selected NetArch. With **Undefined Scene NetArch** selected, the color picker changes the scene's shared color for unassigned Access Points.
 
 Use **Expand editor** and the 80-column ruler to align ASCII art. Both editors move text past column 80 onto the next line as you type or paste. **Preview** shows the unsaved message in the same 80-column, 24-line terminal players see. Enable **Typewriter** for a gradual reveal that players can click to skip. Reduced motion disables typing and cursor blinking.
 
@@ -90,7 +94,7 @@ New NetArchs start with **The Net - Archive (default)**, a static 4K WebP. Selec
 
 ## Bundled NET actors
 
-The active GM's client creates the bundled Actors under **Actors > NETTools** in the **BlackICE**, **Blanks**, **Demon**, **NetObjects**, and **Programs** subfolders. Their portraits and prototype token artwork ship in the module. The Object Catalog uses the 12 bundled named Black ICE by default. GMs can select a different world Actor for any Black ICE entry.
+The active GM's client creates the bundled Actors under **Actors > NETTools** in the **BlackICE**, **Blanks**, **Cameras**, **Demon**, and **NetObjects** subfolders. Their portraits and prototype token artwork ship in the module. The Object Catalog uses the 12 bundled named Black ICE by default. GMs can select a different world Actor for any Black ICE entry.
 
 Bundled Black ICE and Demons are artwork templates. Enter the stats on the world actors before building the scene, or select actors you have already configured. NETTools leaves existing world actors unchanged.
 
@@ -146,13 +150,15 @@ Under **Configuration** in the NET Architecture Editor, a GM can choose a Discov
 
 Each Pathfinder roll leaves map scouting pending for the GM. **RAW Reveal** uses the roll and Passwords at the time of the check. **Reveal X levels** scouts that many levels ahead on each branch from the starting floor, even beyond Passwords. Enter 0 to close the roll without revealing anything. Neither choice enters floors or unlocks Passwords.
 
-Open **NET Catalog** in NETTools settings and choose **Programs** or **NET Actions**. **Description** explains the entry and **Effect** summarizes its results. **Gameplay effects** shows editable values such as damage dice, stat reductions, and NET Action adjustments. Custom Programs can add effects based on their class. NETTools supplies the underlying checks, triggers, and target rules.
+Open **NET Catalog** in NETTools settings and choose **Programs** or **NET Actions**. Built-in Programs show their name, class, portrait, description, and effect as a read-only reference. Custom Programs can edit their artwork and add effects based on their class. NETTools supplies the underlying checks, triggers, and target rules.
+
+Program artwork appears in the catalog details and rezzed-program strip. On upgrade, customized portraits from older bundled program Actors are imported when the catalog has no artwork choice for that entry.
 
 ## Attacks and Black ICE
 
-**Zap** and attack programs use opposed chat cards. The defender's owner or GM rolls defense. Black ICE rolls its defense automatically. On a hit, the attacker or GM rolls damage, then the target's owner or GM applies it. The GM can cancel a pending attack. NETTools tracks brain damage on the runner and REZ on programs and NET defenders. Resolve pending cards before starting another attack.
+Right-click a runner, Black ICE, or Demon token to see **Zap** and the attack programs that can target it. A runner's menu also lists visible, deployed Black ICE on your floor under its own name. Anti-program attacks such as **Sword** open a program picker, and entries such as **Sword - Shield** target that running program directly. Attacks use opposed chat cards. The defender's owner or GM rolls defense. Black ICE rolls its defense automatically. On a hit, the attacker or GM rolls damage, then the target's owner or GM applies it. The GM can cancel a pending attack. NETTools tracks brain damage on the runner and REZ on programs and NET defenders. Resolve pending cards before starting another attack.
 
-Architecture Black ICE checks Speed on encounter, pursues its target and attacks on its initiative. Waiting ICE skips its turn automatically. Attacking ICE ends its turn after its attack resolves, including any damage cards. **Slide** can evade one pursuer once per turn. Move to another floor after success to break pursuit. Runner-owned Black ICE waits for **Direct**. The GM controls Demon turns manually.
+Architecture Black ICE checks Speed on encounter, pursues its target and attacks on its initiative. Waiting ICE skips its turn automatically. Attacking ICE ends its turn after its attack resolves, including any damage cards. **Slide** can evade one pursuer once per turn. Move to another floor after success to break pursuit. Waiting anti-program Black ICE can ambush enemy running programs or enemy Black ICE entering its floor. A runner can also **Direct** deployed Black ICE at an eligible opponent. The GM controls Demon turns manually.
 
 ## NetArch owners
 
@@ -160,7 +166,7 @@ In the NetArch editor, search by name, folder, or actor ID under **Defenders / W
 
 Owners see all floors, Root and passages. Their movement and Pathfinder discoveries never reveal floors to intruders. Owners can cross Passwalls without using Backdoor. The Password stays locked for intruders. Native Black ICE ignores owners. Players can direct their Black ICE against owners, and waiting player Black ICE can ambush them.
 
-- **Pre-placed defender** — Put the actor on a NetSpace floor with an active Interface role. No Meatspace token is required. The defender joins when a runner connects and stays on the map through resets and rebuilds. New GM drops of listed actors link to their world actors.
+- **Pre-placed defender** - Put the actor on a NetSpace floor with an active Interface role. The defender is automatically jacked in and rolls initiative when an intruder starts a NET encounter. No Meatspace token is required. The defender stays on the map and connected through encounter resets. New GM drops of listed actors link to their world actors.
 - **Jack In** — Use a Meatspace token and an access point as usual. Both linked and unlinked tokens match by world actor ID. Range checks and jack-out work normally. Only the temporary avatar disappears on exit.
 
 ## Demons
@@ -169,7 +175,7 @@ In the NetArch editor, choose a world Demon actor in **Defenders / Watchers > De
 
 Each group of up to six floors allows one Demon. Branch floors and existing Demon floor objects count toward the limit. Roster entries leave all three object slots free. Removing a starting floor moves its roster entries to Root. If the new limit is exceeded, remove excess Demons or add floors before saving.
 
-As GM, right-click a Demon actor token to see targets on its floor, or select one Demon and right-click a runner or Control Node. In a linked encounter, use **Add to Initiative** to put the Demon at the top of the order. The current combatant keeps their turn. Select the Demon to see its NET Actions. The GM chooses each action and ends the turn manually.
+As GM, right-click a Demon actor token to see targets on its floor, or select one Demon and right-click a runner or Control Node. When an intruder starts or joins the linked encounter openly, active Demons on the NET map enter initiative automatically. Each Demon enters at one above the current highest initiative, with a minimum of 20. It keeps that score as other combatants join. The current combatant keeps their turn. **Add to Initiative** is also available for manual entry. Select the Demon to see its NET Actions. The GM chooses each action and ends the turn manually.
 
 - **Zap** uses the actor's Interface and the same defense and damage cards as a runner. Choose a runner, an active program, Black ICE, or another Demon.
 - **Control** beats the node's DV. **Take Control** must beat the current holder's total. A tie leaves ownership unchanged. The GM can establish control before the first runner jacks in. A derezzed Demon releases its nodes.
@@ -185,7 +191,7 @@ NETTools reads the equipped RED cyberdeck and its installed upgrades. It recogni
 - **Kirama Entry** and **Kirama Advanced** treat unsafe exits as safe while the deck is operational. EMP disablement bypasses that protection. Kirama Training limits range and doubles brain damage. MicroMate doubles brain damage. Range Upgrade applies at connection and movement.
 - **Recovery** uses programs destroyed through NETTools. Phoenix restores on safe jack-out. Backup Drive restores non-Black ICE programs at combat end, even after an earlier jack-out. Outside combat, recovery runs at jack-out. Removing the drive clears its backups. Programs that cannot fit stay in inventory.
 - **Smithy** is on the Meatspace runner menu. It swaps all installed Swords and Banhammers and spends the turn's NET budget. **Swifty Clean** allows one Cloak action per run, rolling twice and keeping the higher result. **Defense Sequencer** rezzes an unused Armor on the next turn. **Snaketrap** prevents the first random program destruction per run.
-- **Direct** a rezzed Black ICE by opening another runner's menu on the same floor. Aerie lets Raven destroy a Defender. Bushido Accelerator adds 2 SPD to Killer per installed copy. Feline Instinct gives Sabertooth an extra 1d6 damage per program it destroys during the run. Hangry Hangry Dragon restores Dragon's REZ after a destruction. Swamp Mist changes Wisp's brain damage to 2d6.
+- Right-click your own runner and choose **Spawn [program] (Lying in Wait)** to deploy Black ICE on your floor. In **NET Catalog > NET Objects**, set **Player Spawn Artwork** to give deck-spawned copies their own token art. **Direct** a rezzed Black ICE by opening another runner's menu on the same floor. Aerie lets Raven destroy a Defender. Bushido Accelerator adds 2 SPD to Killer per installed copy. Feline Instinct gives Sabertooth an extra 1d6 damage per program it destroys during the run. Hangry Hangry Dragon restores Dragon's REZ after a destruction. Swamp Mist changes Wisp's brain damage to 2d6.
 - **Insulated Wiring** and **KRASH Barrier** protect against ignition and program-forced disconnects respectively. CombatTools excludes decks with **Hardened Circuitry** from EMP and Microwaver targeting. EMP disablement of the connected deck forces an unsafe jack-out immediately, even off turn. Resolve pending checks and unsafe exit hits before removing the avatar. A disabled deck cannot jack back in.
 
 ## Development

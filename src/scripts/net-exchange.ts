@@ -206,7 +206,7 @@ export function exchangeContent(data:Omit<NetExchange,"messageId">, result?:Exch
     };
     addRoll("attack",stealth ? "ICE Perception" : speed ? "ICE Speed" : "Attack",
       {total:data.attack,breakdown:data.attackBreakdown ?? String(data.attack),html:data.attackHTML},result.hit);
-    if (!data.single) addRoll("defense",stealth ? "Runner Cloak" : speed ? "Runner Speed" : "Defense",
+    if (!data.single) addRoll("defense",stealth ? "Runner Cloak" : speed ? data.defense?.label ?? "Runner Speed" : "Defense",
       {total:result.defense,breakdown:result.defenseBreakdown ?? String(result.defense),html:result.defenseHTML},!result.hit);
   }
   if (typeof result==="object") {
@@ -300,7 +300,7 @@ export async function openExchange(scene:Scene, runId:string, data:Omit<NetExcha
   const subject=!ice && data.activity.target ? scene.tokens.get(data.activity.target) : undefined;
   const id=data.activity.id;
   const action=id==="ice-ambush" ? "Ambush" : id==="ice-stealth" ? "Detection" : id==="ice-attack" ? "Attack" : data.title;
-  const defenseLabel=id==="ice-ambush" ? "Speed" : id==="ice-stealth" ? "Cloak" :
+  const defenseLabel=id==="ice-ambush" ? data.defense?.label ?? "Speed" : id==="ice-stealth" ? "Cloak" :
     data.defense?.label ?? (id==="ice-attack" ? "Defense" : undefined);
   const message=await ChatMessage.create({
     content:exchangeContent(data),

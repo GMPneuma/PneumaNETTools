@@ -8,7 +8,6 @@ export const WORLD_FOLDERS = {
   cameras:"Cameras",
   demon:"Demon",
   netObjects:"NetObjects",
-  programs:"Programs",
 } as const;
 export type WorldFolderType = "Actor" | "Scene" | "Item" | "JournalEntry" | "RollTable" | "Playlist";
 const pending = new Map<string, Promise<Folder>>();

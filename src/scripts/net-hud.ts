@@ -28,6 +28,10 @@ function shortcutAPI() {
   return crew?.active && crew.api?.hudShortcuts?.version===1 ? crew.api.hudShortcuts : undefined;
 }
 
+function hasCrewTools() {
+  return !!game.modules?.get("pneuma-crewtools")?.active;
+}
+
 function destinations(preferConnected=true) {
   const current=canvas?.scene ?? game.scenes?.viewed;
   if (!current || !game.user?.id) return [];
@@ -273,13 +277,16 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
   const details=panel.appendChild(document.createElement("div"));
   details.className="pnt-run-details";
   let detailKey="";
-  const anchorIds=["pneuma-crewtools-calendar","scene-controls","controls","navigation","scene-navigation"];
+  const anchorIds=["pneuma-crewtools-calendar","scene-controls","controls","scene-navigation","navigation","scene-navigation-active","sidebar",
+    "pneuma-eye-hud","pneuma-eye-attachments"];
   let unsubscribeLayout:(()=>void)|undefined;
   let anchors:(HTMLElement|null)[]=[];
   let frame=0;
   let sourceScene:Scene|undefined;
   let expanded:boolean|undefined;
   let docked=false;
+  let shiftedNavigation:HTMLElement|undefined;
+  let navigationOffset=0;
   const sizeObserver=new ResizeObserver(schedule);
   const anchorObserver=new MutationObserver(schedule);
   const treeObserver=new MutationObserver(bindAnchors);
@@ -290,6 +297,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     sizeObserver.disconnect();
     anchorObserver.disconnect();
     anchors=next;
+    sizeObserver.observe(panel);
     for (const host of [document.documentElement,document.body]) {
       anchorObserver.observe(host,{attributeFilter:["style","class"]});
     }
@@ -307,20 +315,69 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     if (bounds.width && bounds.height) return bounds;
   }
 
+  function standalonePosition() {
+    const [,sceneControls,legacyControls,navigation,legacyNavigation,activeNavigation,,biomonitor,attachments]=anchors.map(visibleBounds);
+    const controls=sceneControls ?? legacyControls;
+    const crew=hasCrewTools();
+    const nav=crew ? [activeNavigation,navigation,legacyNavigation].find(bounds=>bounds && bounds.bottom<window.innerHeight/2) : undefined;
+    const above=crew ? nav?.bottom ?? 0 : Math.max(biomonitor?.bottom ?? 0,attachments?.bottom ?? 0);
+    return {left:(controls?.right ?? 4)+8,top:Math.max(16,controls?.top ?? 0,above+8)};
+  }
+
+  function positionNavigation(hud?:DOMRect) {
+    const [, , , nativeNavigation, legacyNavigation, , sidebar]=anchors;
+    const navigation=hud && !hasCrewTools() ? nativeNavigation ?? legacyNavigation ?? undefined : undefined;
+    if (navigation!==shiftedNavigation) {
+      shiftedNavigation?.classList.remove("pnt-scene-navigation-shifted");
+      shiftedNavigation?.style.removeProperty("--pnt-navigation-offset");
+      shiftedNavigation?.style.removeProperty("--pnt-navigation-width");
+      shiftedNavigation=navigation;
+      navigationOffset=0;
+    }
+    if (!navigation || !hud) return;
+    const zoom=navigation.currentCSSZoom || 1;
+    const biomonitorOffset=parseFloat(navigation.style.getPropertyValue("--pneuma-biomonitor-navigation-offset")) || 0;
+    const nativeLeft=navigation.getBoundingClientRect().left-Math.max(navigationOffset,biomonitorOffset)*zoom;
+    const left=Math.max(nativeLeft,hud.right+8);
+    const right=visibleBounds(sidebar)?.left ?? window.innerWidth;
+    navigationOffset=Math.ceil((left-nativeLeft)/zoom);
+    const offsets={
+      "--pnt-navigation-offset":navigationOffset,
+      "--pnt-navigation-width":Math.max(0,Math.floor((right-nativeLeft-8)/zoom)-navigationOffset),
+    };
+    for (const [property,offset] of Object.entries(offsets)) {
+      const value=offset+"px";
+      if (navigation.style.getPropertyValue(property)!==value) navigation.style.setProperty(property,value);
+    }
+    if (!navigation.classList.contains("pnt-scene-navigation-shifted")) navigation.classList.add("pnt-scene-navigation-shifted");
+  }
+
   function detach() {
     panel.remove();
     docked=false;
     toggle.setAttribute("aria-expanded","false");
     closeSceneMenu();
-    sizeObserver.disconnect();
-    anchorObserver.disconnect();
-    treeObserver.disconnect();
+    positionNavigation(toggle.parentElement===document.body ? visibleBounds(toggle) : undefined);
+    if (toggle.parentElement!==document.body) {
+      sizeObserver.disconnect();
+      anchorObserver.disconnect();
+      treeObserver.disconnect();
+      anchors=[];
+    }
     unsubscribeLayout?.();
     unsubscribeLayout=undefined;
-    anchors=[];
   }
 
   function refresh() {
+    if (toggle.parentElement===document.body) {
+      treeObserver.observe(document.body,{childList:true,subtree:true});
+      bindAnchors();
+      const {left,top}=standalonePosition();
+      const zoom=toggle.currentCSSZoom || 1;
+      const width=toggle.getBoundingClientRect().width;
+      toggle.style.setProperty("--pnt-standalone-left",Math.max(8,Math.min(left,window.innerWidth-width-8))/zoom+"px");
+      toggle.style.setProperty("--pnt-standalone-top",top/zoom+"px");
+    }
     if (expanded===false) return detach();
     const current=canvas?.ready ? canvas.scene : undefined;
     const selected=current && game.user?.isGM && canvas?.tokens?.controlled?.length===1 ? canvas.tokens.controlled[0]?.document : undefined;
@@ -475,18 +532,22 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
   }
 
   function position() {
-    const [calendar,sceneControls,legacyControls,nav,sceneNav]=anchors.map(visibleBounds);
+    const [calendar,sceneControls,legacyControls]=anchors.map(visibleBounds);
     const controlEdge=(sceneControls ?? legacyControls)?.right;
-    const shared=calendar ? shortcutAPI()?.getPopupPosition?.() ?? {
+    const standaloneButton=toggle.parentElement===document.body;
+    const shared=calendar && !standaloneButton ? shortcutAPI()?.getPopupPosition?.() ?? {
       left:Math.max(calendar.left,(controlEdge ?? 0)+8),
       top:calendar.bottom+8,
     } : undefined;
     const zoom=panel.currentCSSZoom || 1;
-    const left=shared?.left ?? Math.max(8,Math.min((controlEdge ?? 64)+8,
+    const standalone=standalonePosition();
+    const button=standaloneButton ? visibleBounds(toggle) : undefined;
+    const left=shared?.left ?? Math.max(8,Math.min(button?.left ?? standalone.left,
       window.innerWidth-panel.getBoundingClientRect().width-8));
-    const top=shared?.top ?? Math.max(16,((nav ?? sceneNav)?.bottom ?? 0)+8);
+    const top=shared?.top ?? (button ? button.bottom+8 : standalone.top);
     panel.style.left=left/zoom+"px";
     panel.style.top=top/zoom+"px";
+    positionNavigation(standaloneButton ? panel.getBoundingClientRect() : undefined);
     const opened=!!shared && !docked;
     docked=!!shared;
     if (opened) document.dispatchEvent(new Event("pneumaCrewNetrunnerOpened"));
@@ -515,6 +576,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     if (frame) cancelAnimationFrame(frame);
     frame=0;
     detach();
+    positionNavigation();
   });
   Hooks.on("updateScene",scene=>{
     if (scene===canvas?.scene || scene===sourceScene || linksFor(scene)?.meatspaceSceneUuid===canvas?.scene?.uuid) schedule();

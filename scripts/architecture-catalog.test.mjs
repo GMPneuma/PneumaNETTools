@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import {access, readFile} from "node:fs/promises";
 import {beforeEach, test} from "node:test";
 import {ensureBundledNetActors} from "../dist/scripts/bundled-net-actors.js";
+import {importLegacyProgramArtwork, netDefinitions, registerReferenceSettings} from "../dist/scripts/reference-settings.js";
 import {
   catalogRevision, customEntry, customField, customIceProfile, DEFAULT_OBJECTS, objectCatalog, registerObjectCatalog,
-  rootArtwork, ROOT_ART, saveObjectCatalog, setCustomTemplate,
+  playerIceArtwork, rootArtwork, ROOT_ART, saveObjectCatalog, setCustomTemplate,
 } from "../dist/scripts/architecture-catalog.js";
 import {iceStats, newIceEffect, stockIceProfiles} from "../dist/scripts/ice-attack-profile.js";
+import {changeProgram} from "../dist/scripts/native-net.js";
 
 let stored, registration;
 beforeEach(() => {
@@ -61,6 +63,8 @@ test("stock and custom ICE keep a world actor reference and use its current port
   const custom = customEntry();
   setCustomTemplate(custom,"blackice");
   asp.actorUuid = custom.actorUuid = "Actor.asp";
+  asp.playerArt="player-asp.webp";
+  custom.playerArt="custom-ice.webp";
   await saveObjectCatalog([...entries,custom],ROOT_ART,catalogRevision());
   game.actors[0].img = "new.webp";
   for (const id of [asp.id,custom.id]) {
@@ -69,9 +73,41 @@ test("stock and custom ICE keep a world actor reference and use its current port
     assert.equal(entry.actorUuid,"Actor.asp");
     assert.deepEqual(entry.fields.map(field=>field.key),["name"]);
   }
+  assert.equal(playerIceArtwork("Asp", "asp"),"player-asp.webp");
+  assert.equal(playerIceArtwork("Custom program", "asp"),"custom-ice.webp");
+  assert.equal(playerIceArtwork("Wisp", "wisp"),undefined);
+  const draft=objectCatalog();
+  delete draft.find(entry=>entry.id===asp.id).playerArt;
+  await saveObjectCatalog(draft,ROOT_ART,catalogRevision());
+  assert.equal(stored.overrides[asp.id].playerArt,undefined);
   const demon = entries.find(entry => entry.id === "demon-efreet");
   assert.deepEqual(demon.fields.filter(field => field.stat).map(field => field.key),
     ["interface", "actions", "combatNumber", "maxRez"]);
+});
+
+test("native NET Tools spawn applies catalog player artwork to the deployed token only", async () => {
+  foundry.utils.getProperty=(doc,path)=>path.split(".").reduce((value,key)=>value?.[key],doc);
+  stored.overrides["ice-wisp"]={playerArt:"player-wisp.webp"};
+  const template={img:"architecture-wisp.webp"};
+  const token={actorId:"wisp",texture:{src:template.img},async update({texture}){this.texture=texture;}};
+  const scene={id:"net",tokens:new Map([["deployed",token]])};
+  const avatar={parent:scene};
+  const system="cyberpunk-red-core";
+  const program={name:"Wisp",system:{class:"blackice",isRezzed:false},flags:{[system]:{}},
+    updates:[],async update(changes){this.updates.push(changes);}};
+  const actor={getEquippedCyberdeck:()=>({async rezProgram(item,callingToken){
+    assert.equal(callingToken,avatar);
+    item.system.isRezzed=true;
+    item.flags[system].biTokenId="deployed";
+  }})};
+  await changeProgram(actor,program,true,avatar);
+  assert.equal(token.texture.src,"player-wisp.webp");
+  assert.equal(template.img,"architecture-wisp.webp");
+  assert.equal(program.updates[0][`flags.${system}.sceneId`],scene.id);
+  delete stored.overrides["ice-wisp"].playerArt;
+  token.texture.src=template.img;
+  await changeProgram(actor,program,true,avatar);
+  assert.equal(token.texture.src,"architecture-wisp.webp");
 });
 
 test("custom ICE saves multiple typed effects and keeps all ten stats selectable", async () => {
@@ -108,13 +144,13 @@ test("custom ICE saves multiple typed effects and keeps all ten stats selectable
 test("the bundled Actors appear under NETTools and supply the default named ICE links", async t => {
   const folder = new URL("../dist/assets/net-actors/", import.meta.url);
   const templates = JSON.parse(await readFile(new URL("actors.json", folder), "utf8"));
-  const counts = {BlackICE:12, Blanks:16, Cameras:3, Demon:3, NetObjects:4, Programs:15};
+  const counts = {BlackICE:12, Blanks:16, Cameras:3, Demon:3, NetObjects:4};
   for (const [name, count] of Object.entries(counts)) {
     assert.equal(templates.filter(template => template.folder === name).length, count);
   }
-  assert.equal(templates.length, 53);
+  assert.equal(templates.length, 38);
   const artworkOnly=templates.filter(({actor})=>["blackIce","demon"].includes(actor.type));
-  assert.equal(artworkOnly.length,47);
+  assert.equal(artworkOnly.length,32);
   for (const {id,actor} of artworkOnly) {
     assert.equal(actor.system,undefined,id);
     assert.equal(actor.prototypeToken.delta,undefined,id);
@@ -123,7 +159,7 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   }
   const prefix = "modules/pneuma-nettools/assets/net-actors/";
   const paths = new Set(templates.flatMap(({actor}) => [actor.img, actor.prototypeToken.texture.src]));
-  assert.equal(paths.size, 85);
+  assert.equal(paths.size, 70);
   for (const path of paths) {
     assert.ok(path.startsWith(prefix));
     await access(new URL(path.slice(prefix.length), folder));
@@ -150,8 +186,8 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   assert.equal(batches, 0);
   game.user.isActiveGM = true;
   await Promise.all([ensureBundledNetActors(), ensureBundledNetActors()]);
-  assert.equal(batches, 6);
-  assert.equal(game.actors.length, 53);
+  assert.equal(batches, 5);
+  assert.equal(game.actors.length, 38);
   const root = game.folders.find(folder => folder.name === "NETTools");
   for (const [name, count] of Object.entries(counts)) {
     const folder = game.folders.find(folder => folder.name === name && folder.folder === root);
@@ -174,7 +210,7 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   await ensureBundledNetActors();
   assert.equal(asp.system.stats.atk,99);
   assert.equal(cameras[0].prototypeToken.sight.range, 30);
-  assert.equal(batches, 6);
+  assert.equal(batches, 5);
   const entries = objectCatalog();
   assert.equal(entries.filter(entry => entry.id.startsWith("ice-") && entry.actorUuid).length, 12);
   const entry = entries.find(entry => entry.id === "ice-asp");
@@ -189,6 +225,36 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   delete entry.actorUuid;
   await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
   assert.equal(objectCatalog().find(entry => entry.id === "ice-asp").actorUuid, asp.uuid);
+});
+
+test("program portraits are bundled as artwork and preserve world customizations", async () => {
+  const values=new Map();
+  game.settings={register:(_scope,key,config)=>values.set(key,structuredClone(config.default)),get:(_scope,key)=>values.get(key),
+    async set(_scope,key,value){values.set(key,value);}};
+  registerReferenceSettings();
+  const programs=netDefinitions("programs");
+  assert.equal(programs.length,15);
+  for (const entry of programs) {
+    assert.match(entry.art,/\/art\/Programs\/[^/]+\.webp$/);
+    const file=entry.art.split("/").at(-1);
+    await access(new URL(`../dist/assets/net-actors/art/Programs/${file}`,import.meta.url));
+  }
+  const legacy=(key,img)=>({img,flags:{"pneuma-nettools":{bundledActor:"program-"+key}}});
+  game.user.isActiveGM=true;
+  game.actors=[legacy("armor","worlds/test/legacy-armor.webp"),legacy("shield","worlds/test/legacy-shield.webp"),
+    legacy("sword","worlds/test/legacy-sword.webp")];
+  const saved=values.get("programs");
+  saved.find(entry=>entry.id==="shield").art="worlds/test/catalog-shield.webp";
+  saved.find(entry=>entry.id==="sword").art=null;
+  await importLegacyProgramArtwork();
+  const artwork=id=>netDefinitions("programs").find(entry=>entry.id===id)?.art;
+  assert.equal(artwork("armor"),"worlds/test/legacy-armor.webp");
+  assert.equal(artwork("shield"),"worlds/test/catalog-shield.webp");
+  assert.match(artwork("sword"),/\/Programs\/sword\.webp$/);
+  values.get("programs").find(entry=>entry.id==="armor").art=null;
+  await importLegacyProgramArtwork();
+  assert.match(artwork("armor"),/\/Programs\/armor\.webp$/);
+  assert.equal(game.actors.length,3);
 });
 
 test("built-in type labels and art preserve native mappings, and ignored placement values create no overrides", async () => {

@@ -26,21 +26,21 @@ export interface Command {
 }
 
 interface Request extends Command { id: string }
-interface Reply { id: string; error: string | null }
-let handler: (command: Command, user: User) => Promise<void>;
+interface Reply { id: string; error: string | null; architectureUuid?: string }
+let handler: (command: Command, user: User) => Promise<void | string>;
 let barrier=Promise.resolve();
 const locks=new Map<string,Promise<void>>();
 const pending = new Map<string, (reply: Reply) => void>();
 
 // Reserve every shared document before starting work. Unscoped maintenance waits for all lanes.
-export function onGMQueue(action:()=>Promise<void>,keys?:readonly string[]) {
+export function onGMQueue<T>(action:()=>Promise<T>,keys?:readonly string[]) {
   const resources=new Set(keys);
   const waits=resources.size ? Array.from(resources,key=>locks.get(key) ?? barrier) : [...locks.values()];
   const task=Promise.all([barrier,...waits]).then(()=>{
     if (!game.user?.isActiveGM) throw Error("An active GM is required to run NETTools.");
     return action();
   });
-  const tail=task.catch(()=>{});
+  const tail=task.then(()=>{},()=>{});
   if (!resources.size) barrier=tail;
   for (const key of resources) locks.set(key,tail);
   void tail.then(()=>{for (const key of resources) if (locks.get(key)===tail) locks.delete(key);});
@@ -119,8 +119,8 @@ export function registerCommands(process: typeof handler) {
     let request: Request;
     try { request = JSON.parse(json); } catch { return; }
     if (!request || typeof request.id !== "string" || request.id.length > 64) return;
-    const respond = (error: string | null) => user.update({
-      [replyPath]: JSON.stringify({id: request.id, error, attempt:foundry.utils.randomID()}),
+    const respond = (reply: Reply) => user.update({
+      [replyPath]: JSON.stringify({...reply, attempt:foundry.utils.randomID()}),
     });
     const userId=user.id!;
     const history=requests.get(userId) ?? new Map<string,Promise<Reply>>();
@@ -130,7 +130,8 @@ export function registerCommands(process: typeof handler) {
       let prior:Reply|undefined;
       try {prior=typeof saved==="string" ? JSON.parse(saved) : undefined;} catch { /* Old reply. */ }
       work=prior?.id===request.id ? Promise.resolve(prior) :
-        submit(request,user).then(()=>({id:request.id,error:null}),error=>({id:request.id,error:String(error.message ?? error)}));
+        submit(request,user).then(architectureUuid=>({id:request.id,error:null,...(architectureUuid ? {architectureUuid} : {})}),
+          error=>({id:request.id,error:String(error.message ?? error)}));
       history.set(request.id,work);
       requests.set(userId,history);
       void work.then(()=>{
@@ -140,19 +141,21 @@ export function registerCommands(process: typeof handler) {
         completed.set(userId,recent);
       });
     }
-    void work.then(reply=>respond(reply.error))
+    void work.then(respond)
       .catch(error => console.error(MODULE_ID, error));
   });
 }
 
-export async function sendCommand(command: Command): Promise<void> {
+export function sendCommand(command: Command & {action:"createHere"}): Promise<void | string>;
+export function sendCommand(command: Command): Promise<void>;
+export async function sendCommand(command: Command): Promise<void | string> {
   const user = game.user;
   if (!user || !game.users?.activeGM) throw Error("An active GM is required to run NETTools.");
   if (user.isActiveGM) return submit(command, user);
   if (pending.size) throw Error("Wait for the previous NET action to finish.");
   const signature=JSON.stringify(command);
   const id=retries.get(signature) ?? foundry.utils.randomID();
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<void | string>((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
       retries.set(signature,id);
@@ -164,7 +167,7 @@ export async function sendCommand(command: Command): Promise<void> {
       clearTimeout(timer);
       pending.delete(id);
       retries.delete(signature);
-      if (reply.error) reject(Error(reply.error)); else resolve();
+      if (reply.error) reject(Error(reply.error)); else resolve(reply.architectureUuid);
     };
     pending.set(id, finish);
     void user.update({[requestPath]: JSON.stringify({...command, id,attempt:foundry.utils.randomID()})})

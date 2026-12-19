@@ -26,6 +26,7 @@ export interface CatalogEntry {
   group: "Architecture" | "Black ICE" | "Demon" | "Custom";
   fields: CatalogField[];
   actorUuid?: string;
+  playerArt?: string;
   iceProfile?: IceAttackProfile;
   template?: CustomTemplate;
   templateDefaults?: Record<string, string | number>;
@@ -33,7 +34,7 @@ export interface CatalogEntry {
 }
 
 type CatalogData = {
-  overrides: Record<string, {label?: string; art?: string; actorUuid?: string; defaults?: Record<string, string | number>}>;
+  overrides: Record<string, {label?: string; art?: string; actorUuid?: string; playerArt?: string; defaults?: Record<string, string | number>}>;
   custom: CatalogEntry[];
   rootArt?: string;
 };
@@ -152,6 +153,22 @@ function stored(): CatalogData {
   return typeof game === "undefined" ? blank() : game.settings?.get(moduleId, key) ?? blank();
 }
 
+export function playerIceArtwork(programName: string, actorId?: string | null) {
+  const data=stored();
+  const normalize=(name:string)=>name.trim().toLowerCase().replace(/\.+$/,"");
+  const name=normalize(programName);
+  const stock=data.overrides["ice-"+name]?.playerArt;
+  if (stock) return stock;
+  const custom=data.custom.filter(entry=>isIceEntry(entry) && entry.playerArt);
+  if (actorId) {
+    const uuid="Actor."+actorId;
+    const actorArt=custom.find(entry=>entry.actorUuid===uuid)?.playerArt ??
+      Object.values(data.overrides).find(entry=>entry.actorUuid===uuid && entry.playerArt)?.playerArt;
+    if (actorArt) return actorArt;
+  }
+  return custom.find(entry=>normalize(entry.label)===name)?.playerArt;
+}
+
 export function customIceProfile(kind: string) {
   return stored().custom.find(entry => entry.id === kind && entry.template === "blackice")?.iceProfile;
 }
@@ -185,7 +202,7 @@ export function objectCatalog(artwork=true): CatalogEntry[] {
   const entries = structuredClone([
     ...DEFAULT_OBJECTS.map(entry => {
       const change = data.overrides[entry.id];
-      return {...entry, actorUuid:change?.actorUuid ?? bundled?.get(entry.id)?.uuid, label: change?.label ?? entry.label, art: change?.art ?? entry.art,
+      return {...entry, actorUuid:change?.actorUuid ?? bundled?.get(entry.id)?.uuid, playerArt:change?.playerArt, label: change?.label ?? entry.label, art: change?.art ?? entry.art,
         fields: withDefaults(entry.fields, change?.defaults)};
     }),
     ...data.custom,
@@ -285,11 +302,13 @@ export async function saveObjectCatalog(entries: CatalogEntry[], rootArt: string
     ids.add(entry.id);
     const base = DEFAULT_OBJECTS.find(value => value.id === entry.id);
     const art = entry.art.trim() || base?.art || CUSTOM_ART;
+    const playerArt=isIceEntry(entry) ? entry.playerArt?.trim() : undefined;
     if (base) {
       const override: CatalogData["overrides"][string] = {};
       if (label !== base.label) override.label = label;
       if (isIceEntry(entry) && entry.actorUuid && entry.actorUuid !== bundled.get(base.id)?.uuid)
         override.actorUuid = entry.actorUuid;
+      if (playerArt) override.playerArt = playerArt;
       if (!isIceEntry(entry) && art !== base.art) override.art = art;
       // Older catalogs can contain retired or placement-specific defaults. Keep them in storage
       // while updating only the defaults this editor owns.
@@ -330,6 +349,7 @@ export async function saveObjectCatalog(entries: CatalogEntry[], rootArt: string
       fields.push({key: field.key, label: fieldLabel, type: field.type, initial, instanceOnly});
     }
     const custom: CatalogEntry = {id: entry.id, label, art:isIceEntry(entry) ? CUSTOM_ART : art, ...(isIceEntry(entry) && entry.actorUuid ? {actorUuid:entry.actorUuid} : {}), group: "Custom", fields};
+    if (playerArt) custom.playerArt = playerArt;
     if (entry.template) {
       custom.template = entry.template;
       custom.templateDefaults = templateDefaults(entry);

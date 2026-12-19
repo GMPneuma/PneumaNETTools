@@ -5,7 +5,7 @@ import { isAP } from "./netarch/model.js";
 const layoutPath = "flags.pneuma-nettools.architecture";
 const branches = "abcdefgh";
 
-import type { Network } from "./network.js";
+import { isNetworkColor, type Network } from "./network.js";
 
 interface NativeRow {
   index: number;
@@ -458,6 +458,7 @@ export async function setArchitectureIcon(item:Item,draft:ArchDraft,path:string)
 export async function saveArchitecture(item: Item, draft: ArchDraft): Promise<ArchDraft> {
   if (!canEditArchitecture(item)) fail("You need edit permission on an unlocked NET Architecture item.");
   if (saving.has(item)) fail("A save is already in progress for this item.");
+  if (draft.network.color!==undefined && !isNetworkColor(draft.network.color)) fail("Choose a valid network color.");
   const identity: Partial<Pick<Item, "name" | "img">> = {};
   if (draft.name !== draft.originalItem.name) {
     const name = draft.name.trim();

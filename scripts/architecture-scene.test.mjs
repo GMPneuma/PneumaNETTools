@@ -710,7 +710,8 @@ test("Create NetArch numbers item and scene together, inherits the folder and ro
     game.scenes.push(net);
     return [net];
   }};
-  await Promise.all([createNetArch(body),createNetArch(body)]);
+  const created=await Promise.all([createNetArch(body),createNetArch(body)]);
+  assert.deepEqual(created,Array.from(game.items,item=>item.uuid));
   const first=game.scenes[1], second=game.scenes[2];
   assert.deepEqual(Array.from(game.items,i=>i.name),["HQ [B]-NetArch(1)","HQ [B]-NetArch(2)"]);
   for(const [i,net] of [first,second].entries()){

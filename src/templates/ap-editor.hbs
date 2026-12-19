@@ -8,19 +8,20 @@
     <select name="type">{{#each types}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select>
   </div>
   <div class="form-group">
-    <label>NET Architecture</label>
+    <label for="{{appId}}-netarch">NET Architecture</label>
     <div class="form-fields">
-      <select name="netarch">
+      <select id="{{appId}}-netarch" name="netarch">
         <option value="" {{#if noNet}}selected{{/if}}>Undefined Scene NetArch</option>
         {{#each nets}}<option value="{{uuid}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
       </select>
-      <button type="button" class="ap-icon-button" data-action="open-netarch" title="Open NET Architecture" {{#unless hasNet}}disabled{{/unless}}><i class="fas fa-up-right-from-square"></i></button>
+      <button type="button" class="ap-edit-netarch" data-action="open-netarch" title="Edit selected NET Architecture" {{#unless hasNet}}hidden{{/unless}}><i class="fas fa-pen" aria-hidden="true"></i> Edit</button>
+      <button type="button" class="ap-edit-netarch" data-action="create-netarch" {{#if hasNet}}hidden{{/if}}><i class="fas fa-plus" aria-hidden="true"></i> Create NetArch</button>
     </div>
   </div>
   <div class="form-group">
-    <label>Architecture color</label>
-    <input type="color" name="color" value="{{color}}" {{#unless hasNet}}disabled{{/unless}}>
-    <p class="notes">Shared by every access point connected to this Architecture.</p>
+    <label for="{{appId}}-ap-color">Access Point color</label>
+    <input id="{{appId}}-ap-color" type="color" name="color" value="{{color}}" {{#if hasNet}}disabled{{/if}}>
+    <p class="notes ap-color-notes">{{#if hasNet}}Inherited from the selected NET Architecture.{{else}}Shared by unassigned Access Points in this scene.{{/if}}</p>
   </div>
   <footer class="sheet-footer pneuma-nettools-ap-footer flexrow">
     <button type="button" data-action="token-properties"><i class="fas fa-gear" aria-hidden="true"></i> Token Properties</button>

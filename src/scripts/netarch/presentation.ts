@@ -4,6 +4,7 @@ import { apData, canSeeAP, canSeePulse, isAP, pulseProgress } from "./model.js";
 import { colorFor, serverNow } from "./actions.js";
 import { setting } from "./settings.js";
 import { changesSeatFields,commandOnly } from "./changed-fields.js";
+import { NETWORK_COLOR_PATH } from "../network.js";
 
 interface APDisplay {
   group: PIXI.Container; pulse: PIXI.Graphics; sprite: PIXI.Sprite; label: PIXI.Text;
@@ -256,6 +257,10 @@ export class APPresentation {
       if (entry) this.layout(entry);
     });
     Hooks.on("updateUser", (_user,changes) => { if (!commandOnly(changes)) this.queueRefresh(); });
+    Hooks.on("updateItem", (item,changes) => {
+      if (changesSeatFields(changes,[NETWORK_COLOR_PATH]) && this.points &&
+          Array.from(this.points.values()).some(token=>apData(token.document).netarch===item.uuid)) this.queueRefresh();
+    });
     Hooks.on("updateScene", (scene: Scene, changes: object) => {
       if (scene.id === canvas!.scene?.id && changesSeatFields(changes, ["grid", "width", "height", "padding", "tokens", `flags.${MODULE_ID}.unassignedColor`])) this.queueRefresh();
     });

@@ -5,7 +5,7 @@ export interface APData { version: number; accessPoint: boolean; type: string; n
 export interface APType { id: string; label: string; img: string; enabled: boolean; }
 export interface ArchitectureColor { uuid: string; color: string; }
 export interface APChanges { reveal?: "runner" | "all" | "hidden" | "removeRunner"; pulse?: "five" | "loop" | "off"; showName?: boolean; }
-export interface APDetails { name: string; type: string; netarch: string; color: string; }
+export interface APDetails { name: string; type: string; netarch: string; unassignedColor?: string; }
 export interface ScannerOptions { scene?: Scene | null; runnerId?: string; result?: number | null; selected?: string[]; messageId?: string | null; }
 export interface ScannerRoll { rollCard?:string; ability?: string; entityData?: {actor?: string; token?: string}; resultTotal?: number; }
 export interface ScanContext { actorId: string; tokenId: string | null; sceneId: string | null; total: number; }

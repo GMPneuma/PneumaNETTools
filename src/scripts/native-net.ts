@@ -124,11 +124,19 @@ export async function changeProgram(actor:Actor,program:Item,activate:boolean,av
   if (activate && nativeProgramClass(program)==="Black ICE") {
     const flag="flags."+(game.system?.id ?? "cyberpunk-red-core");
     const id=get(program,flag+".biTokenId");
-    if (typeof id!=="string" || !avatar?.parent?.tokens.has(id)) {
+    const scene=avatar?.parent;
+    const token=typeof id==="string" ? scene?.tokens.get(id) : undefined;
+    if (!scene || !token) {
       await changeProgram(actor,program,false);
       throw Error("Cyberpunk RED did not place the Black ICE token on this NET scene.");
     }
-    await program.update({[flag+".biTokenId"]:id,[flag+".sceneId"]:avatar.parent.id});
+    await program.update({[flag+".biTokenId"]:id,[flag+".sceneId"]:scene.id});
+    const {playerIceArtwork}=await import("./architecture-catalog.js");
+    const art=playerIceArtwork(program.name,token.actorId);
+    if (art && art!==token.texture.src) {
+      await token.update({texture:{src:art}},{animation:{duration:0}})
+        .catch(error=>ui.notifications?.warn("Could not apply player artwork for "+program.name+". "+String(error.message ?? error)));
+    }
   }
 }
 

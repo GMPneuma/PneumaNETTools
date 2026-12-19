@@ -101,7 +101,6 @@ function entryStatus(body: TokenDocument, point: TokenDocument) {
     : scene.walls.some(blocksSight);
   if (blocked) return "blockedSight";
 
-  if (scene.walls.some(wall=>!!wall.move && crosses(wall) && blocksDirection(wall))) return "unreachable";
   return "ready";
 }
 

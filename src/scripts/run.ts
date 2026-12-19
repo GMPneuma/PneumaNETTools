@@ -18,9 +18,9 @@ import { activeProgram, changeProgram, installedPrograms, promptInterfaceRoll, r
 import { controlDeviceUuidSync, revealPathfinder } from "./net-session.js";
 import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, linkedDeviceNodes, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
 import { netRollOptions, withNetLuck, rollNetInitiative } from "./net-roll.js";
-import {enlistBody} from "./jack-initiative.js";
+import {automaticDemon, demonInitiativeBase, enlistBody, enlistNetDemons, preserveInitiativeTurn} from "./jack-initiative.js";
 import { isStealthed, netBonus, postStealthCheck, stealthEntry } from "./net-stealth.js";
-import { directIce, nextExitHit, applyExitDamage, beginRegularNetInitiative, cancelIceStealth, enterIceFloor, iceFloorMovementPending, pendingIce, pursuingIce, recheckIceFloor, releaseIce, resolveIceCheck, resumeIceInitiative, unsafeIceExit } from "./black-ice.js";
+import { checkSpawnedIce, directIce, nextExitHit, applyExitDamage, beginRegularNetInitiative, cancelIceStealth, enterIceFloor, iceFloorMovementPending, pendingIce, pursuingIce, recheckIceFloor, releaseIce, resolveIceCheck, resumeIceInitiative, unsafeIceExit } from "./black-ice.js";
 import { architectureDiscovered, combatMatchesMeatspace, entryAllowed, availableAccessPoints, interfaceActions as limitFor, linksFor, meatspaceCombat, physicalScene, requiresAccessPoint, stealthNetrunningAllowed } from "./access.js";
 import { obstacleEntry, passwordInfo, prepareObstacle, releaseObstacle, setObstacleOpen } from "./obstacle.js";
 import { MODULE_ID, onGMQueue, sceneResources, registerCommands, sendCommand, type Command } from "./run-channel.js";
@@ -75,11 +75,11 @@ export function getCombatContext(scene: Scene) {
     ...(awaitingInitiative ? {awaitingInitiative:true} : {})};
 }
 
-type AdminAction = "allowEntry" | "blockEntry" | "requireAP" | "allowDirectEntry" | "createHere" | "linkHere" | "publish" | "hide" | "unlink" | "deleteArch";
+type AdminAction = "allowEntry" | "blockEntry" | "requireAP" | "allowDirectEntry" | "linkHere" | "publish" | "hide" | "unlink" | "deleteArch";
 
-async function admin(scene: Scene, action: AdminAction, local: () => Promise<void>, details: Pick<Command,"architectureUuid" | "endRun" | "netArchName"> = {}) {
+async function admin(scene: Scene, action: AdminAction, local: () => Promise<void>, details: Pick<Command,"architectureUuid" | "endRun"> = {}) {
   if (!game.user?.isGM) throw Error("Only a GM can manage NET scenes.");
-  if (game.user.isActiveGM) return onGMQueue(local,["linkHere","createHere","deleteArch","unlink"].includes(action) ? undefined : sceneResources(scene));
+  if (game.user.isActiveGM) return onGMQueue(local,["linkHere","deleteArch","unlink"].includes(action) ? undefined : sceneResources(scene));
   await sendCommand({action, sceneId:scene.id!, runId:null, turnKey:"", total:null, bodyUuid:null, accessPointUuid:null,
     ...details});
 }
@@ -106,8 +106,13 @@ export function linkArchitectureHere(meatspace: Scene, architecture: Item) {
   return admin(meatspace, "linkHere", () => linkHere(meatspace,architecture), {architectureUuid:architecture.uuid});
 }
 
-export function createNetArch(meatspace: Scene, netArchName?: string) {
-  return admin(meatspace, "createHere", () => createHere(meatspace,netArchName), {netArchName});
+export async function createNetArch(meatspace: Scene, netArchName?: string) {
+  if (!game.user?.isGM) throw Error("Only a GM can manage NET scenes.");
+  if (game.user.isActiveGM) return onGMQueue(()=>createHere(meatspace,netArchName));
+  const uuid=await sendCommand({action:"createHere",sceneId:meatspace.id!,netArchName,
+    runId:null,turnKey:"",total:null,bodyUuid:null,accessPointUuid:null});
+  if (!uuid) throw Error("The GM did not return the new NetArch.");
+  return uuid;
 }
 
 export function suggestedNetArchName(meatspace: Scene) {
@@ -140,6 +145,7 @@ async function createHere(meatspace: Scene, netArchName?: string) {
     await item.delete();
     throw error;
   }
+  return item.uuid;
 }
 
 async function linkHere(meatspace: Scene, architecture: Item) {
@@ -158,14 +164,16 @@ async function linkHere(meatspace: Scene, architecture: Item) {
 
 async function link(scene: Scene, architecture: Item, meatspace: Scene) {
   if (!game.user?.isGM) throw Error("Only a GM can configure NET scenes.");
-  if (runFor(scene)) throw Error("End the current run before changing scene links.");
+  if (entryRun(scene)) throw Error("End the current run before changing scene links.");
   if (String(architecture.type) !== "netarch" || scene.id === meatspace.id || linksFor(meatspace) ||
       game.scenes?.some(candidate=>linksFor(candidate)?.meatspaceSceneUuid === scene.uuid))
     throw Error("Choose a NET Architecture item and a separate meatspace scene.");
   if (game.scenes?.some(candidate => candidate.id !== scene.id && linksFor(candidate)?.architectureUuid === architecture.uuid))
     throw Error("This architecture is already linked. Clear its existing link before assigning another NET scene.");
-  await prepareObstacle(scene, architecture);
   const changed = linksFor(scene)?.architectureUuid !== architecture.uuid || linksFor(scene)?.meatspaceSceneUuid !== meatspace.uuid;
+  const idle=changed && runFor(scene);
+  if (idle) await closeRun(scene,idle);
+  await prepareObstacle(scene, architecture);
   const draft=readArchitecture(architecture);
   const layout=builtLayout(scene,architecture.uuid);
   const choice = changed ? draft.background : undefined;
@@ -185,7 +193,7 @@ async function unlink(scene: Scene, endRun: boolean) {
   if (!game.user?.isGM) throw Error("Only a GM can manage NET scenes.");
   const run = runFor(scene);
   if (run) {
-    if (!endRun) throw Error("Netrunners are jacked in. Click Unlink again to confirm that they should be jacked out.");
+    if (!endRun && entryRun(scene)) throw Error("Netrunners are jacked in. Click Unlink again to confirm that they should be jacked out.");
     await closeRun(scene,run);
   }
   await releaseObstacle(scene);
@@ -479,8 +487,9 @@ function verifyTurn(scene: Scene, run: NetRun | null, request: Command) {
 
 // The resident's token is both body and avatar. Only the encounter membership
 // is temporary, and it must never enter the generated defender baseline.
-async function ownerMember(scene:Scene,token:TokenDocument,combat?:Combat) {
-  const id=foundry.utils.randomID();
+async function ownerMember(scene:Scene,token:TokenDocument,combat?:Combat,existing?:NetRun) {
+  const id=existing?.id ?? foundry.utils.randomID();
+  const current=combat?.combatant?.id;
   let row=combat?.combatants.find(candidate=>candidate.token?.uuid===token.uuid);
   let created=false;
   if (combat && !row) {
@@ -489,22 +498,52 @@ async function ownerMember(scene:Scene,token:TokenDocument,combat?:Combat) {
     if (!row?.id) throw Error("Could not add the NetArch owner to initiative.");
     created=true;
   }
-  const member={id,netOwner:true,resident:true,userId:game.user!.id!,avatarId:token.id!,bodyUuid:token.uuid,
+  const member={...(existing && memberOf(existing)),id,netOwner:true,resident:true,userId:existing?.userId ?? game.user!.id!,avatarId:token.id!,bodyUuid:token.uuid,
     combatId:combat?.id ?? null,combatantId:row?.id ?? null};
-  return {member,async rollback(){
+  const rollback=async()=>{
     if (created && combat && row?.id) await combat.deleteEmbeddedDocuments("Combatant",[row.id]);
-  }};
+  };
+  try {
+    if (combat?.started && row && row.initiative==null) {
+      await rollNetInitiative(combat,[row]);
+      if (!Number.isFinite(row.initiative)) throw Error("The NetArch owner's initiative was not saved.");
+    }
+    if (combat) await preserveInitiativeTurn(combat,current);
+    return {member,rollback};
+  } catch (error) {
+    await rollback();
+    throw error;
+  }
+}
+
+function startParty(scene:Scene,members:ReturnType<typeof memberOf>[],enteredFloors:string[]=[],grants:NetRun["grants"]=[]) {
+  const shared=dormantShared(scene);
+  return {
+    ...(shared ? {[path+".-=demonShared"]:null} : {}),
+    [runPath]:{members,...(shared ? {shared} : {}),opened:false,watchers:[],grants,enteredFloors,
+      baseline:Array.from(scene.tokens).filter(doc=>foundry.utils.getProperty(doc,path+".generatedIce") || foundry.utils.getProperty(doc,path+".generatedDemon")).map(doc=>doc.toObject()),
+      doors:Array.from(scene.walls).filter(doc=>doc.door && foundry.utils.getProperty(doc,path+".generated")).map(doc=>({_id:doc.id!,ds:doc.ds})),
+      tiles:Array.from(scene.tiles).filter(doc=>foundry.utils.getProperty(doc,path+".generated")).map(doc=>({_id:doc.id!,hidden:doc.hidden}))},
+  };
 }
 
 async function attachResident(token:TokenDocument) {
   const scene=token.parent;
-  if (!scene || scene.tokens.get(token.id!)!==token || !isResidentToken(scene,token) || !token.actor || !limitFor(token.actor) || deckDisabled(token.actor)) return;
+  if (!scene || !linksFor(scene) || scene.tokens.get(token.id!)!==token || !isResidentToken(scene,token) || !token.actor || !limitFor(token.actor) || deckDisabled(token.actor)) return;
+  if (!tokenRoom(scene,token) || alreadyConnected(token,true)) return;
   const party=partyFor(scene);
-  if (!party || !tokenRoom(scene,token) || alreadyConnected(token,true)) return;
-  const combatId=party.members[0]?.combatId;
+  const combatId=party?.members.find(member=>!member.netOwner && !member.exiting && member.combatId)?.combatId;
   const owner=await ownerMember(scene,token,combatId ? game.combats?.get(combatId) : undefined);
-  try { await scene.update({[runPath+".members"]:[...party.members,owner.member]}); }
+  try { await scene.update(party ? {[runPath+".members"]:[...party.members,owner.member]} : startParty(scene,[owner.member])); }
   catch (error) { await owner.rollback(); throw error; }
+}
+
+async function attachResidents(scene:Scene) {
+  for (const token of residentTokens(scene)) await attachResident(token);
+}
+
+function entryRun(scene:Scene) {
+  return runnersFor(scene).find(member=>!member.resident || member.combatId) ?? null;
 }
 
 function controllerFor(body:TokenDocument,requester:User) {
@@ -551,15 +590,16 @@ async function join(scene: Scene, requester: User, command: Command) {
   const entry=first ? {x:first.x+scene.grid.size/2,y:first.y+scene.grid.size/2} : obstacleEntry(scene);
   if (!entry) throw Error("Rebuild the NetSpace scene before jacking in.");
   const party=partyFor(scene);
-  const existing=party?.members[0];
-  const active = verifyTurn(scene, existing ? runnersFor(scene)[0]! : null, command);
+  const existing=entryRun(scene);
+  const active = verifyTurn(scene,existing,command);
   const combat=active ?? (existing?.combatId ? game.combats?.get(existing.combatId) : undefined);
   const waiting=combat?.active && !combat.started && !!foundry.utils.getProperty(combat,initiativePath) &&
     combatMatchesMeatspace(combat,body.parent!);
   if (existing?.combatId && !active && !waiting) throw Error("End the previous encounter's NET run before joining.");
   const existingRow=combat?.combatants.find(candidate=>candidate.token?.uuid===body.uuid);
   const enlist=combat && !existingRow && (waiting || !!foundry.utils.getProperty(combat,path+".iceEncounter"));
-  const finishing=active && !existingRow && !enlist ? await enlistBody(active,body) : undefined;
+  const finishing=active && !enlist && (!existingRow || netOwner && existingRow.initiative==null)
+    ? await enlistBody(active,body,existingRow) : undefined;
   const row=existingRow ?? finishing;
   if (finishing) {
     // Sorting can shift the acting combatant's index without changing their turn.
@@ -571,7 +611,7 @@ async function join(scene: Scene, requester: User, command: Command) {
   const options=netRollOptions(stealth ? command.rollOptions : undefined);
   await spend(enlist || finishing ? undefined : active, row, body.actor, () => withNetLuck(body.actor,options.luck,async () => {
     const quiet=stealth ? await stealthEntry(scene,body,options) : undefined;
-    verifyTurn(scene,existing ? runnersFor(scene)[0]! : null,command);
+    verifyTurn(scene,existing,command);
     const id = foundry.utils.randomID();
     const size = scene.grid.size;
     const x = Math.round(entry.x - size / 2);
@@ -616,21 +656,26 @@ async function join(scene: Scene, requester: User, command: Command) {
       if (blind) await applyMeatspaceBlindness(body,id);
       const ownership = grant(scene, run, user);
       const seen=new Set<string>();
-      if (!party) for (const token of defenders) {
+      const current=active?.combatant?.id, round=active?.round;
+      if (!enlist) verifyTurn(scene,existing,command);
+      if (!netOwner && !party?.members.some(member=>!member.netOwner && !member.exiting)) for (const token of defenders) {
+        const connected=runnersFor(scene).find(member=>member.resident && member.avatarId===token.id);
         if (!token.actor || !token.actorId || seen.has(token.actorId) || !limitFor(token.actor) ||
-            !tokenRoom(scene,token) || deckDisabled(token.actor) || alreadyConnected(token,true)) continue;
-        owners.push(await ownerMember(scene,token,combat));
+            !tokenRoom(scene,token) || deckDisabled(token.actor) ||
+            (connected ? !combat || !!connected.combatId : alreadyConnected(token,true))) continue;
+        owners.push(await ownerMember(scene,token,combat,connected));
         seen.add(token.actorId);
       }
-      const members=[...(party?.members ?? []),memberOf(run),...owners.map(owner=>owner.member)];
+      const previous=party?.members.filter(member=>!owners.some(owner=>owner.member.id===member.id)) ?? [];
+      const members=[...previous.filter(member=>!member.resident),memberOf(run),
+        ...previous.filter(member=>member.resident),...owners.map(owner=>owner.member)];
       const enteredFloors=floor && !netOwner ? [floor.id] : [];
       verifyEntry();
-      if (!enlist) verifyTurn(scene,existing ? runnersFor(scene)[0]! : null,command);
+      if (owners.length && active?.started && active.round===round && active.combatant?.id===current)
+        command.turnKey=turnKey(active);
+      if (!enlist) verifyTurn(scene,existing,command);
       if (party) await scene.update({...(party.shared ? {[runPath+".shared"]:party.shared} : {}),[runPath+".members"]:members,[runPath+".watchers"]:run.watchers,[runPath+".grants"]:run.grants,...netRevealUpdate(scene,enteredFloors,true),...ownership});
-      else await scene.update({...(dormantShared(scene) ? {[path+".-=demonShared"]:null} : {}),[runPath]:{members,...(dormantShared(scene) ? {shared:dormantShared(scene)} : {}),opened:false,watchers:[],grants:run.grants,enteredFloors,
-        baseline:Array.from(scene.tokens).filter(doc=>foundry.utils.getProperty(doc,path+".generatedIce") || foundry.utils.getProperty(doc,path+".generatedDemon")).map(doc=>doc.toObject()),
-        doors:Array.from(scene.walls).filter(doc=>doc.door && foundry.utils.getProperty(doc,path+".generated")).map(doc=>({_id:doc.id!,ds:doc.ds})),
-        tiles:Array.from(scene.tiles).filter(doc=>foundry.utils.getProperty(doc,path+".generated")).map(doc=>({_id:doc.id!,hidden:doc.hidden}))},...ownership});
+      else await scene.update({...startParty(scene,members,enteredFloors,run.grants),...ownership});
       const saved=partyFor(scene)?.members.find(member=>member.id===id);
       if (saved?.avatarId!==avatar.id || !saved) throw Error("Foundry did not save the runner connection.");
     } catch (error) {
@@ -717,6 +762,10 @@ async function leaveRun(scene:Scene,run:NetRun,safe=false,closing=false) {
   if (combat) {
     const row=run.combatantId ? combat.combatants.get(run.combatantId) : undefined;
     if (row?.id && foundry.utils.getProperty(row,path+".iceRunner")===run.id) await combat.deleteEmbeddedDocuments("Combatant",[row.id]);
+    if (remaining.every(member=>member.netOwner)) {
+      const demons=combat.combatants.filter(row=>row.sceneId===scene.id && automaticDemon(row));
+      if (demons.length) await combat.deleteEmbeddedDocuments("Combatant",demons.map(row=>row.id!));
+    }
     if (!remaining.length && (ownedEncounter || waitingHere || !combat.started && foundry.utils.getProperty(combat,initiativePath))) {
       const other=Array.from(combatScenes(combat.id)).find(net=>net!==scene);
       if (other) {
@@ -730,6 +779,7 @@ async function leaveRun(scene:Scene,run:NetRun,safe=false,closing=false) {
     if (!closing && remaining.length && waitingHere) await resumeIceInitiative(scene,remaining[0]!);
   }
   if (closing) return;
+  if (!run.resident && !remaining.length) await attachResidents(scene);
   for (const id of cancelled.keys()) {
     const attacker=runFor(scene,id);
     if (attacker?.exiting) await startUnsafeExit(scene,attacker,"");
@@ -819,10 +869,9 @@ async function handleDemon(scene:Scene,command:Command,user:User){
     if(!combat || row)throw Error("Choose a Demon outside the linked initiative.");
     if(!(Number(foundry.utils.getProperty(token.actor,"system.stats.rez.value"))>0))throw Error("Demon is derezzed.");
     const current=combat.combatant?.id;
-    const initiative=Math.max(0,...combat.combatants.map(r=>r.initiative??0))+1;
+    const initiative=demonInitiativeBase(combat.combatants.contents);
     await combat.createEmbeddedDocuments("Combatant",[{actorId:token.actorId,sceneId:scene.id,tokenId:token.id,initiative}]);
-    const index=combat.turns.findIndex(r=>r.id===current);
-    if(combat.started && current && index>=0 && combat.combatant?.id!==current)await combat.update({turn:index});
+    await preserveInitiativeTurn(combat,current);
     return;
   }
   if(reason)throw Error(reason);
@@ -886,9 +935,15 @@ async function processCommand(command: Command, user: User) {
       const actor=bodyFor(scene,run.bodyUuid)?.actor;
       if(actor)await offerEntry(scene,run,actor).catch(console.error);
     }
-    const pending=run?.combatId && !game.combats?.get(run.combatId)?.started;
-    if (run && avatar && (command.action==="join" && !run.combatId && mapFor(scene) || pending)) {
-      try { await beginRegularNetInitiative(scene,run,avatar); }
+    const combat=run?.combatId ? game.combats?.get(run.combatId) : undefined;
+    const pending=run?.combatId && !combat?.started;
+    if (run && avatar && (command.action==="join" && !run.combatId && mapFor(scene) || pending || combat?.started && mapFor(scene))) {
+      try {
+        if (combat?.started) {
+          if (!run.netOwner && !isStealthed(scene,run)) await enlistNetDemons(combat,scene);
+          await enterIceFloor(avatar).catch(console.error);
+        } else await beginRegularNetInitiative(scene,run,avatar);
+      }
       catch (error) {
         const current=runnersFor(scene).find(member=>member.id===run.id);
         if (current) await leaveRun(scene,current);
@@ -1117,6 +1172,8 @@ async function processCommand(command: Command, user: User) {
     await spend<void|string>(combat,row,body.actor,plan.apply,plan.cost,programId);
     const revealed=hidden && !isStealthed(scene,run);
     const avatar=scene.tokens.get(run.avatarId);
+    const spawned=programId && installedPrograms(body.actor).find(item=>item.id===programId && activeProgram(item));
+    if (avatar && spawned) await checkSpawnedIce(avatar,spawned).catch(console.error);
     if (avatar && (revealed || command.activity.id==="activate-program")) await recheckIceFloor(avatar).catch(console.error);
     else if (avatar && command.activity.id==="move") await enterIceFloor(avatar).catch(console.error);
     return;
@@ -1297,7 +1354,9 @@ export async function runCommand(scene: Scene, action: Command["action"], body?:
   if ((runId!==undefined || leaving) && !run) throw Error("The run changed. Open NETTools again.");
   if (leaving && !body && !runId && (run?.userId!==game.user?.id || run?.resident) && runnersFor(scene).length>1)
     throw Error("Choose an individual runner to disconnect.");
-  const combat = run ? activeCombat(scene, run.combatId) : meatspaceCombat(scene);
+  const entering=action==="join" || action==="joinStealth";
+  const actingRun=entering ? entryRun(scene) : run;
+  const combat = actingRun ? activeCombat(scene, actingRun.combatId) : meatspaceCombat(scene);
   const command: Command = {sceneId: scene.id!, action, runId: run?.id ?? null, turnKey: turnKey(combat),
     bodyUuid: body?.uuid ?? null, accessPointUuid: accessPoint?.uuid ?? null, total: null};
   if (action==="unsafeOut" && !await confirmAction("Unsafe Jack Out?",
@@ -1378,7 +1437,18 @@ function disconnectDisabledDeck(item?:Item) {
 }
 
 export function registerRun() {
-  Hooks.once("ready",()=>disconnectDisabledDeck());
+  const registerResidents=(scene:Scene)=>{
+    if (!game.user?.isActiveGM || !linksFor(scene) || !ownerActorIds(scene).length) return;
+    void onGMQueue(()=>attachResidents(scene),sceneResources(scene)).catch(console.error);
+  };
+  Hooks.once("ready",()=>{
+    disconnectDisabledDeck();
+    for (const scene of game.scenes ?? []) registerResidents(scene);
+  });
+  Hooks.on("canvasReady",readyCanvas=>{if (readyCanvas.scene) registerResidents(readyCanvas.scene);});
+  Hooks.on("updateScene",(scene,changes)=>{
+    if (changesSeatFields(changes,[path+".ownerActorIds",path+".builtLayout",path+".links"])) registerResidents(scene);
+  });
   Hooks.on("updateItem",(item,changes)=>{
     if(String(item.type)==="cyberdeck" && changesSeatFields(changes,[
       "flags.pneuma-combattools.empCombats","flags.pneuma-combattools.timedDisables"
@@ -1424,8 +1494,8 @@ export function registerRun() {
   });
   registerVirusTurns();
   registerCommands(async(command,user)=>{
-    await processCommand(command,user);
-    if (command.action!=="defend" && command.action!=="cancelExchange") return;
+    const result=await processCommand(command,user);
+    if (command.action!=="defend" && command.action!=="cancelExchange") return result;
     const scene=game.scenes?.get(command.sceneId);
     const run=scene && runnersFor(scene).find(member=>member.id===command.runId);
     if (scene && run?.exiting) await startUnsafeExit(scene,run,"");
@@ -1435,6 +1505,8 @@ export function registerRun() {
       changes.x===undefined && changes.y===undefined && changes.elevation===undefined) return;
     const avatarRun=runnersFor(token.parent).find(r=>r.avatarId===token.id);
     if(avatarRun)void onGMQueue(()=>expireEntry(token.parent!,avatarRun),sceneResources(token.parent)).catch(console.error);
+    else if (isResidentToken(token.parent,token))
+      void onGMQueue(()=>attachResident(token),sceneResources(token.parent)).catch(console.error);
     for (const scene of tokenScenes(token.uuid)) {
       if (linksFor(scene)?.meatspaceSceneUuid!==token.parent.uuid) continue;
       for (const run of runnersFor(scene)) {

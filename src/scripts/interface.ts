@@ -151,7 +151,7 @@ function architectureNames(items: Map<string, Item>) {
   return new Map([...items].map(([uuid, item]) => [uuid, item.parent ? `${item.name} (${item.parent.name})` : item.name]));
 }
 
-async function promptForNetArch(meatspace: Scene) {
+export async function promptForNetArch(meatspace: Scene) {
   const content = document.createElement("div");
   const label = document.createElement("label");
   label.className = "form-group";
@@ -169,7 +169,7 @@ async function promptForNetArch(meatspace: Scene) {
       {action:"create",label:"Create",default:true,callback:(_event,button)=>new FormData(button.form ?? undefined)},
     ],
   });
-  if (form instanceof FormData) await createNetArch(meatspace,String(form.get("netarchName") ?? ""));
+  if (form instanceof FormData) return createNetArch(meatspace,String(form.get("netarchName") ?? ""));
 }
 
 async function editLinks(scene: Scene) {
@@ -281,17 +281,22 @@ export type InterfaceAction = {label:string; icon:string; reason?:string; action
 
 const reachableEntry = (entry: EntryPoint) => !entry.blockedSight && !entry.outOfRange;
 
-function jackInActions(net: Scene, entries: EntryPoint[], destination="",unavailable="Select an eligible runner."): [InterfaceAction] | [InterfaceAction, InterfaceAction] {
+function entryActions(reachable: EntryPoint[], reason?: string, destination=""): [InterfaceAction] | [InterfaceAction, InterfaceAction] {
+  const target=destination ? ` to ${destination}` : "";
+  const blockedLabel=reason ? reason+(destination ? ` · ${destination}` : "") : undefined;
+  const join={label:blockedLabel ?? "Jack In"+target,icon:"fa-network-wired",reason,action:()=>enterArchitecture(reachable)};
+  if (!stealthNetrunningAllowed()) return [join];
+  const stealthLabel=blockedLabel ? blockedLabel+" (Stealth)" : "Jack In (Stealth)"+target;
+  return [join,{label:stealthLabel,icon:"fa-user-secret",reason,action:()=>enterArchitecture(reachable,true)}];
+}
+
+function jackInActions(net: Scene, entries: EntryPoint[], destination="",unavailable="Select an eligible runner.") {
   const reachable = entries.filter(reachableEntry);
   const blocked = reachable.length ? undefined : entries.some(point=>point.blockedSight) ? NO_AP_SIGHT
     : entries.some(point=>point.outOfRange) ? AP_OUT_OF_RANGE : undefined;
   const reason = !entryAllowed(net) ? "The GM has closed this architecture to Jack In."
     : reachable.length ? undefined : blocked ?? (requiresAccessPoint(net) ? "No known Access Point in range." : unavailable);
-  const label = blocked === NO_AP_SIGHT ? NO_AP_SIGHT+destination
-    : "Jack In"+destination+(blocked === AP_OUT_OF_RANGE ? " (out of range)" : "");
-  const join = {label,icon:"fa-network-wired",reason,action:()=>enterArchitecture(reachable)};
-  if (!stealthNetrunningAllowed()) return [join];
-  return [join,{label:"Jack In (Stealth)"+destination,icon:"fa-user-secret",reason,action:()=>enterArchitecture(reachable,true)}];
+  return entryActions(reachable,reason,destination);
 }
 
 function appendJackIn(parent: HTMLElement, net: Scene, entries: EntryPoint[]) {
@@ -324,13 +329,10 @@ export function accessPointInterface(point: TokenDocument, user: User) {
     if (!blocked.length) blocked = entries;
   }
   if (blocked.length) return jackInActions(blocked[0]!.netScene,blocked);
-  const reason=controlled.length && !controlled.some(available) ? "The selected runner is already jacked in." : "Select an eligible Netrunner in range.";
-  const actions: InterfaceAction[] = [
-    {label:"Jack In",icon:"fa-network-wired",reason,action:async()=>{}},
-  ];
-  if (stealthNetrunningAllowed()) actions.push(
-    {label:"Jack In (Stealth)",icon:"fa-user-secret",reason,action:async()=>{}});
-  return actions;
+  const reason=controlled.length && !controlled.some(available) ? "The selected runner is already jacked in."
+    : controlled.length===1 ? entryBlockReason(controlled[0]!,user) ?? "This Access Point is unavailable."
+    : "Select an eligible Netrunner in range.";
+  return entryActions([],reason);
 }
 
 export function runnerInterface(body: TokenDocument): InterfaceAction[] {
@@ -355,7 +357,7 @@ export function runnerInterface(body: TokenDocument): InterfaceAction[] {
   const options = entryOptions(body,user);
   const jackInOptions = (game.scenes?.contents ?? []).filter(net=>
     linksFor(net)?.meatspaceSceneUuid===body.parent?.uuid && architectureDiscovered(net,user))
-    .flatMap(net=>jackInActions(net,options.filter(point=>point.netScene===net).map(point=>({...point,body})),` to ${networkName(net)}`));
+    .flatMap(net=>jackInActions(net,options.filter(point=>point.netScene===net).map(point=>({...point,body})),networkName(net)));
   return [
     ...smithyOptions(body),
     {label:"Scanner",icon:"fa-satellite-dish",action:event=>rollInterfaceAbility(body.actor!,body,"scanner",event)},
@@ -409,7 +411,7 @@ function showRun(parent: HTMLElement, net: Scene, here: Scene, user: User) {
   for (const member of members) {
     if (member.netOwner && !user.isGM && member.userId!==user.id) continue;
     const name = net.tokens.get(member.avatarId)?.name ?? game.users?.get(member.userId)?.name ?? "Runner";
-    message(parent, name + " · " + netActionLabel(net, member));
+    message(parent, name + (member.resident ? " · Jacked In" : "") + " · " + netActionLabel(net, member));
     if (user.isGM) button(parent,"End Run for "+name,()=>confirmEndRunner(net,member.id));
     if (member.userId!==user.id || member.resident) continue;
     const reason=jackOutReason(net,member.id);
@@ -545,7 +547,7 @@ class RunPanel extends foundry.applications.api.ApplicationV2 {
           });
           button(actions,"ViewScene",()=>run?.userId === user.id ? viewRun(net,user) : view(net));
           button(actions,"Unlink",async()=>{
-            const endRun = runnersFor(net).length > 0;
+            const endRun = runnersFor(net).some(member=>!member.resident || member.combatId);
             if (endRun && !await confirmAction("Unlink NetArch?",
               "<p>One or more netrunners are jacked in. Continuing will jack out all connected netrunners and unlink this NetArch.</p>",
               "Jack Out and Unlink")) return;

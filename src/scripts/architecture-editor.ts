@@ -3,11 +3,12 @@ import { discoveryFor, saveDiscovery } from "./pathfinder.js";
 import { isCrewJournal } from "./journal-pages.js";
 import { linksFor, physicalScene } from "./access.js";
 import { isAP } from "./netarch/model.js";
-import { isIceEntry, CUSTOM_ART, catalogChoiceInput, objectCatalog, rootArtwork, type CatalogEntry, type CatalogField } from "./architecture-catalog.js";
+import { colorFor } from "./netarch/actions.js";
+import { catalogActor, isIceEntry, CUSTOM_ART, catalogChoiceInput, objectCatalog, rootArtwork, type CatalogEntry, type CatalogField } from "./architecture-catalog.js";
 import { archiveBackground, backgroundChoices, meatspaceBackground, meatspaceBackgroundSource, renderBackgroundPreview } from "./architecture-backgrounds.js";
 import { architectureScenes, hasExistingBackground, rebuildNetSpaceScene } from "./architecture-scene.js";
 import { openNetCatalog } from "./net-catalog.js";
-import { artwork } from "./architecture-catalog-ui.js";
+import { artwork, blackIceStats } from "./architecture-catalog-ui.js";
 import { withNetworkIcon } from "./network.js";
 import { showWelcome } from "./welcome.js";
 import {
@@ -447,6 +448,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     layout.style.setProperty("--pnt-rows", String(rows));
     for (const branch of new Set(floors.map(floor => floor.branch))) {
       const label = node("span", "", branch === "a" ? "Main path" : "Branch " + (branch.charCodeAt(0) - 96));
+      label.dataset.branch = branch;
       label.style.gridRow = String(laneOrder.indexOf(branch) - center + radius + 1);
       labels.append(label);
     }
@@ -463,8 +465,11 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       if (parent) {
         const startX = 2 * parent.depth - 1;
         const endX = 2 * floor.depth - 1;
+        // Give links arriving in the same column separate vertical segments.
+        const turnX = endX - 1 + (laneOrder.indexOf(floor.branch) - center) * 0.075;
         const path = document.createElementNS(svgNS, "path");
-        path.setAttribute("d", `M ${startX} ${2 * row(parent) - 1} H ${endX - 1} V ${2 * row(floor) - 1} H ${endX}`);
+        path.dataset.branch = floor.branch;
+        path.setAttribute("d", `M ${startX} ${2 * row(parent) - 1} H ${turnX} V ${2 * row(floor) - 1} H ${endX}`);
         path.setAttribute("vector-effect", "non-scaling-stroke");
         lines.append(path);
       }
@@ -616,6 +621,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
   private properties(object: FloorObject, entry: CatalogEntry) {
     const fields = node("div", "pnt-object-fields");
     const stats = entry.fields.filter(field => field.stat);
+    const iceActor = isIceEntry(entry) ? catalogActor(entry) : undefined;
     for (const field of entry.fields) {
       if (field.key === "description") continue; // Older custom catalogs can retain a legacy notes field.
       if (field.stat) {
@@ -629,6 +635,10 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       label.classList.toggle("pnt-wide", field.type === "multiline" || field.key==="journalPageUuid" || field.key==="tokenUuid");
       label.append(node("span", "", field.label), this.propertyInput(object, field));
       fields.append(label);
+      if (field.key === "name" && iceActor) {
+        label.classList.add("pnt-wide");
+        fields.append(blackIceStats(iceActor,"pnt-stat-table"));
+      }
     }
     return fields;
   }
@@ -839,6 +849,10 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     name.placeholder=draft.name;
     name.value=network.publicName;
     name.oninput=()=>{network.publicName=name.value;this.changed();};
+    const color=node("input");
+    color.type="color";
+    color.value=network.color ?? colorFor(this.item.uuid,null);
+    color.oninput=()=>{network.color=color.value;this.changed();};
     const welcome=node("textarea");
     welcome.rows=4;
     welcome.cols=80;
@@ -905,7 +919,9 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     };
     const toggle=node("label","pnt-keep-playing");
     toggle.append(keep,"Keep playing in Meatspace while jacked in");
-    panel.append(field("Public Name",name),container);
+    const identity=node("div","pnt-network-identity");
+    identity.append(field("Public Name",name),field("Network color",color));
+    panel.append(identity,container);
     const music=node("section","pnt-music");
     music.append(node("h2","pnt-pane-title","Music"),field("Playlist",playlist),toggle);
     return {panel,music};

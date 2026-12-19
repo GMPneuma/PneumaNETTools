@@ -11,6 +11,10 @@ try {
  await page.route('https://types.test/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   if(path==='/')return route.fulfill({contentType:'text/html',body:'<body></body>'});
+  if(path.endsWith('/scripts/interface.js')) return route.fulfill({contentType:'text/javascript',
+    body:'export const promptForNetArch=async scene=>{if(scene!==apScene) throw Error("Wrong scene"); return window.createResult;};'});
+  if(path.endsWith('/scripts/architecture-editor.js')) return route.fulfill({contentType:'text/javascript',
+    body:'export const openArchitectureEditor=item=>{window.editedArchitecture=item.uuid;};'});
   try {await route.fulfill({contentType:path.endsWith('.svg')?'image/svg+xml':'text/javascript',body:await readFile(resolve('dist',path.replace(/^\/modules\/pneuma-nettools\//,'')))});}catch{await route.fulfill({status:404,body:''});}
  });
  await page.goto('https://types.test/');
@@ -45,17 +49,34 @@ try {
  assert.match(await page.evaluate(()=>manager.types[1].img),/turret.svg$/);
  await row.locator('[data-field=img]').fill('modules/pneuma-nettools/assets/camera.svg');
 
- const editor=Handlebars.compile(await readFile('dist/templates/ap-editor.hbs','utf8'))({name:'Camera'});
+ const editor=Handlebars.compile(await readFile('dist/templates/ap-editor.hbs','utf8'))({name:'Camera',color:'#445566',noNet:true,
+   nets:[{uuid:'Item.net',label:'Test Net'},{uuid:'Item.legacy',label:'Legacy Net'}]});
  await page.evaluate(async markup=>{
    const hooks={};
-   window.Hooks={once(){},on:(name,fn)=>{hooks[name]=fn;}};
+   window.Hooks={once(){},on:(name,fn)=>{hooks[name]=fn;return name;},off:(name)=>{delete hooks[name];}};
+   window.apHooks=hooks;
+   foundry.utils.getProperty=(object,path)=>path.split('.').reduce((value,key)=>value?.[key],object);
+   const types=game.settings.get();
+   game.settings.get=(_module,key)=>key==='netarchColors' ? {entries:[{uuid:'Item.legacy',color:'#8899aa'}]} : types;
+   window.net={documentName:'Item',type:'netarch',uuid:'Item.net',flags:{'pneuma-nettools':{architecture:{network:{color:'#123456'}}}}};
+   const legacy={documentName:'Item',type:'netarch',uuid:'Item.legacy'};
+   const created={documentName:'Item',type:'netarch',uuid:'Item.created',name:'Security Vault'};
+   window.fromUuidSync=uuid=>[net,legacy,created].find(item=>item.uuid===uuid);
+   window.fromUuid=async uuid=>fromUuidSync(uuid);
+   window.apScene={documentName:'Scene',flags:{'pneuma-nettools':{unassignedColor:'#445566'}},async setFlag(scope,key,value){this.flags[scope][key]=value;}};
    const {registerUI,APEditor}=await import('/modules/pneuma-nettools/scripts/netarch/ui.js');
    registerUI();
    document.body.innerHTML='<div id="token-hud"><div class="col left"><button data-action="config">Open Configuration</button></div></div>'+markup;
-   const doc={flags:{'pneuma-nettools':{accessPoint:true,discovery:{revealed:true}}},
-     sheet:{render:force=>{window.tokenOpened=force;}}};
+   const doc={parent:apScene,flags:{'pneuma-nettools':{accessPoint:true,type:'camera',discovery:{revealed:true}}},
+     sheet:{render:force=>{window.tokenOpened=force;}},async update(changes){
+       for(const [path,value] of Object.entries(changes)){
+         const keys=path.split('.'),last=keys.pop();
+         keys.reduce((object,key)=>object[key],this)[last]=value;
+       }
+     }};
    hooks.renderTokenHUD({object:{document:doc}},document.querySelector('#token-hud'));
-   new APEditor(doc).bindContent(document.querySelector('.ap-editor-form'));
+   window.apEditor=new APEditor(doc);
+   apEditor.bindContent(document.querySelector('.ap-editor-form'));
  },editor);
  assert.equal(await page.locator('#token-hud [data-action=config]').isVisible(),false);
  assert.equal(await page.locator('#token-hud .pneuma-ap-action').count(),4);
@@ -64,6 +85,45 @@ try {
  await page.getByRole('button',{name:'Token Properties'}).click();
  assert.equal(await page.evaluate(()=>window.tokenOpened),true);
  assert.equal(await page.locator('[name=name]').inputValue(),'Unsaved');
+ const architecture=page.getByLabel('NET Architecture',{exact:true});
+ const apColor=page.getByLabel('Access Point color',{exact:true});
+ const edit=page.getByRole('button',{name:'Edit',exact:true});
+ const create=page.getByRole('button',{name:'Create NetArch',exact:true});
+ assert.equal(await apColor.inputValue(),'#445566');
+ assert.equal(await edit.isVisible(),false);
+ await create.click();
+ assert.equal(await architecture.inputValue(),'');
+ await apColor.fill('#654321');
+ await architecture.selectOption('Item.legacy');
+ assert.equal(await create.isVisible(),false);
+ assert.equal(await apColor.inputValue(),'#8899aa');
+ assert.equal(await apColor.isDisabled(),true);
+ await architecture.selectOption('Item.net');
+ assert.equal(await apColor.inputValue(),'#123456');
+ await edit.click();
+ await page.waitForFunction(()=>window.editedArchitecture==='Item.net');
+ await page.evaluate(()=>{
+   net.flags['pneuma-nettools'].architecture.network.color='#987654';
+   apHooks.updateItem(net,{'flags.pneuma-nettools.architecture.network.color':'#987654'});
+ });
+ assert.equal(await apColor.inputValue(),'#987654');
+ assert.equal(await page.locator('[name=name]').inputValue(),'Unsaved');
+ await page.evaluate(()=>apEditor.saveForm(null,{name:'Unsaved',type:'camera',netarch:'Item.net'}));
+ assert.equal(await page.evaluate(()=>apScene.flags['pneuma-nettools'].unassignedColor),'#445566');
+ await architecture.selectOption({label:'Undefined Scene NetArch'});
+ assert.equal(await apColor.inputValue(),'#654321');
+ assert.equal(await apColor.isEnabled(),true);
+ await page.evaluate(()=>apEditor.saveForm(null,{name:'Unsaved',type:'camera',netarch:''}));
+ assert.equal(await page.evaluate(()=>apScene.flags['pneuma-nettools'].unassignedColor),'#654321');
+ await page.evaluate(()=>window.createResult='Item.created');
+ await create.click();
+ await edit.waitFor();
+ assert.equal(await architecture.inputValue(),'Item.created');
+ assert.equal(await apColor.isDisabled(),true);
+ assert.equal(await page.locator('[name=name]').inputValue(),'Unsaved');
+ assert.equal(await page.evaluate(()=>apEditor.object.flags['pneuma-nettools'].netarch),'');
+ await page.evaluate(()=>apEditor.saveForm(null,{name:'Unsaved',type:'camera',netarch:document.querySelector('[name=netarch]').value}));
+ assert.equal(await page.evaluate(()=>apEditor.object.flags['pneuma-nettools'].netarch),'Item.created');
  const scanner=Handlebars.compile(await readFile('dist/templates/scanner.hbs','utf8'));
  for(const hasRollCard of [true,false]) for(const showRevealAll of [true,false]){
   const controls=Array.from({length:showRevealAll?5:4},(_,key)=>({key}));

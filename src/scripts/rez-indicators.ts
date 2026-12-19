@@ -15,11 +15,13 @@ type Strip = {
   halfWidth: number;
   halfHeight: number;
   width: number;
+  height: number;
   size: number;
   radius: number;
 };
 
 const get = (document: object, path: string) => foundry.utils.getProperty(document, path);
+const programsPerRow = 3;
 
 function createIndicator(): Indicator {
   const element = document.createElement("div");
@@ -39,11 +41,14 @@ function createIndicator(): Indicator {
   return {element, image, meter, fill, details};
 }
 
-function updateIndicator(indicator: Indicator, program: Item, effect?: string) {
+type ProgramDisplay = Pick<ReturnType<typeof netDefinitions>[number],"art"|"effect">;
+
+function updateIndicator(indicator: Indicator, program: Item, display?: ProgramDisplay) {
   const value = Number(get(program, "system.rez.value"));
   const max = Number(get(program, "system.rez.max"));
   const hasRez = Number.isFinite(value) && Number.isFinite(max) && max > 0;
   const label = program.name + (hasRez ? " · REZ " + value + "/" + max : "");
+  let effect=display?.effect;
   if (!effect) {
     const description = get(program, "system.description.value");
     if (typeof description === "string" && description) {
@@ -57,7 +62,7 @@ function updateIndicator(indicator: Indicator, program: Item, effect?: string) {
     indicator.details.textContent = text;
     indicator.element.setAttribute("aria-label", text);
   }
-  const image = program.img || "icons/svg/item-bag.svg";
+  const image = display?.art || program.img || "icons/svg/item-bag.svg";
   if (indicator.image.getAttribute("src") !== image) indicator.image.src = image;
   indicator.meter.hidden = !hasRez;
   indicator.fill.style.width = (hasRez ? Math.max(0, Math.min(1, value / max)) * 100 : 0) + "%";
@@ -73,7 +78,8 @@ function project(strip: Strip) {
   strip.size = Math.max(16, Math.min(32, strip.halfWidth * 0.72));
   const active = [...strip.indicators.values()].filter(indicator => indicator.retiring === undefined);
   const step = strip.size + 4;
-  strip.width = active.length * step;
+  strip.width = Math.min(active.length, programsPerRow) * step;
+  strip.height = Math.ceil(active.length / programsPerRow) * step;
   strip.radius = Math.max(
     Math.hypot(strip.halfWidth, strip.halfHeight) + strip.size * 0.6,
     active.length > 1 ? step / (2 * Math.sin(Math.PI / active.length)) : 0,
@@ -83,8 +89,11 @@ function project(strip: Strip) {
   strip.element.style.setProperty("--rez-size", strip.size + "px");
   active.forEach(({element}, index) => {
     const angle = -Math.PI / 2 + index * 2 * Math.PI / active.length;
-    element.style.setProperty("--rez-strip-x", (index - (active.length - 1) / 2) * step + "px");
-    element.style.setProperty("--rez-strip-y", strip.halfHeight + strip.size / 2 + 5 + "px");
+    const row = Math.floor(index / programsPerRow);
+    const column = index % programsPerRow;
+    const rowLength = Math.min(programsPerRow, active.length - row * programsPerRow);
+    element.style.setProperty("--rez-strip-x", (column - (rowLength - 1) / 2) * step + "px");
+    element.style.setProperty("--rez-strip-y", strip.halfHeight + strip.size / 2 + 5 + row * step + "px");
     element.style.setProperty("--rez-ring-x", Math.cos(angle) * strip.radius + "px");
     element.style.setProperty("--rez-ring-y", Math.sin(angle) * strip.radius + "px");
     element.style.setProperty("--rez-angle", (Math.sin(angle) * 10) + "deg");
@@ -109,11 +118,15 @@ export function registerRezIndicators() {
 
   function setExpanded() {
     const hovered = pointer;
+    const focused = document.activeElement?.closest(".pnt-rez-strip");
+    // Keep the current orbit while crossing its interior, even over a closer runner.
+    if (expanded && !expanded.element.hidden && hovered && (!focused || focused === expanded.element) &&
+      Math.hypot(hovered.x - expanded.center.x, hovered.y - expanded.center.y) <= expanded.radius + expanded.size * 0.76) return;
     let next: Strip | undefined;
     let distance = Infinity;
     for (const strip of strips.values()) {
       if (strip.element.hidden) continue;
-      if (strip.element.contains(document.activeElement)) {
+      if (strip.element === focused) {
         next = strip;
         break;
       }
@@ -121,9 +134,8 @@ export function registerRezIndicators() {
       const dx = hovered.x - strip.center.x, dy = hovered.y - strip.center.y;
       const fromCenter = Math.hypot(dx, dy);
       const inToken = Math.abs(dx) <= strip.halfWidth && Math.abs(dy) <= strip.halfHeight;
-      const inStrip = Math.abs(dx) <= strip.width / 2 && dy >= strip.halfHeight && dy <= strip.halfHeight + strip.size + 9;
-      const inRing = strip === expanded && fromCenter <= strip.radius + strip.size * 0.76;
-      if ((inToken || inStrip || inRing) && fromCenter < distance) {
+      const inStrip = Math.abs(dx) <= strip.width / 2 && dy >= strip.halfHeight && dy <= strip.halfHeight + strip.height + 5;
+      if ((inToken || inStrip) && fromCenter < distance) {
         next = strip;
         distance = fromCenter;
       }
@@ -157,7 +169,7 @@ export function registerRezIndicators() {
     }
   }
 
-  function refreshProgramStrip(id:string,binding:Binding,object:Token,descriptions:()=>Map<string,string|undefined>) {
+  function refreshProgramStrip(id:string,binding:Binding,object:Token,catalog:()=>Map<string,ProgramDisplay>) {
     const programs=installedPrograms(binding.actor).filter(program=>program.id && activeProgram(program,binding.legacy) &&
       nativeProgramClass(program)!=="Black ICE");
     let strip=strips.get(id);
@@ -167,7 +179,7 @@ export function registerRezIndicators() {
       element.className = "pnt-rez-strip";
       element.dataset.token = id;
       strip = {element, indicators: new Map(), token: object, center: object.center,
-        halfWidth: 0, halfHeight: 0, width: 0, size: 0, radius: 0};
+        halfWidth: 0, halfHeight: 0, width: 0, height: 0, size: 0, radius: 0};
       strips.set(id, strip);
       document.body.append(element);
     }
@@ -198,7 +210,9 @@ export function registerRezIndicators() {
         indicator.element.tabIndex = 0;
       }
 
-      updateIndicator(indicator, program, descriptions().get(program.name.toLowerCase()));
+      const name=program.name.toLowerCase();
+      const entries=catalog();
+      updateIndicator(indicator,program,entries.get(name) ?? entries.get(name.trim().replace(/[^a-z0-9]+/g,"-")));
     }
   }
 
@@ -220,14 +234,15 @@ export function registerRezIndicators() {
       const scene = canvas?.ready && canvas.scene;
       if (!scene || !linksFor(scene)) return clear();
       if (needsBindings) {needsBindings=false;bindTokens(scene);}
-      let catalog:Map<string,string|undefined>|undefined;
-      const descriptions=()=>catalog ??= new Map(netDefinitions("programs").map(entry=>[entry.name.toLowerCase(),entry.effect]));
+      let catalog:Map<string,ProgramDisplay>|undefined;
+      const programDisplay=()=>catalog ??= new Map(netDefinitions("programs").flatMap(entry=>
+        [[entry.name.toLowerCase(),entry],[entry.id!,entry]] as const));
       for (const [id,binding] of bindings) {
         if (!binding.dirty && !strips.has(id)) continue;
         const object=binding.token.object;
         const visible=!!object?.isVisible && (!binding.token.hidden || game.user?.isGM);
         if (visible && binding.dirty) {
-          refreshProgramStrip(id,binding,object,descriptions);
+          refreshProgramStrip(id,binding,object,programDisplay);
           binding.dirty=false;
         }
         const strip=strips.get(id);

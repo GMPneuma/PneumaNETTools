@@ -6,6 +6,7 @@ import {preventRandom} from "./deck-recovery.js";
 import {brainMultiplier,gear} from "./deck-gear.js";
 import {offerDamage, type PendingDamage} from "./net-damage.js";
 import { combatMatchesMeatspace, meatspaceCombat, physicalScene } from "./access.js";
+import { enlistNetDemons } from "./jack-initiative.js";
 import { finishExchange, openExchange, type NetExchange } from "./net-exchange.js";
 import { netCheck, netRollOptions, rollNetInitiative, withNetLuck, type NetDamageRoll, type NetRollOptions } from "./net-roll.js";
 import { activeProgram, brainDamageReduction, runnerHpPath, changeProgram, destroyInstalledProgram, installedPrograms, nativeProgramClass, nativeRezDamage } from "./native-net.js";
@@ -30,11 +31,11 @@ const pursuitAction="pneuma-ice-pursuit";
 declare global {
   interface FlagConfig {
     Combat: {"pneuma-nettools": {iceEncounter:string|null;iceInitiativePending?:boolean|string}};
-    Combatant: {"pneuma-nettools": {iceCombatant?:{sceneId:string|null;iceId:string|null};iceRunner?:string;initiativeUser?:string;actions?:unknown}};
+    Combatant: {"pneuma-nettools": {iceCombatant?:{sceneId:string|null;iceId:string|null};iceRunner?:string;initiativeUser?:string;autoDemon?:boolean;actions?:unknown}};
   }
 }
 const get=(doc:object,path:string)=>foundry.utils.getProperty(doc,path);
-type Engagement={runId:string;combatId:string;rowId:string;lastRound?:number;pending?:NetExchange;slideFloor?:string;
+type Engagement={runId:string;combatId:string;rowId:string;targetIceId?:string;lastRound?:number;pending?:NetExchange;slideFloor?:string;
   originalScale?:{x:number;y:number};seenBeforeAmbush?:boolean;openingAmbush?:boolean};
 const engagement=(token:TokenDocument)=>get(token,engagementPath) as Engagement|undefined;
 const runnerBody=(scene:Scene,run:NetRun)=>resolveBody(scene,run,physicalScene(scene));
@@ -78,16 +79,36 @@ function targetablePrograms(ice:TokenDocument,actor:Actor) {
 }
 
 function randomProgram(ice:TokenDocument,actor:Actor) {
-  const programs=targetablePrograms(ice,actor);
+  const programs=targetablePrograms(ice,actor).filter(program=>nativeProgramClass(program)!=="Black ICE");
   return programs[Math.floor(Math.random()*programs.length)];
+}
+
+function targetIce(ice:TokenDocument,data:Engagement) {
+  const token=data.targetIceId && ice.parent?.tokens.get(data.targetIceId);
+  if (!token || !isLive(token)) return;
+  const owner=deployedBy(token);
+  return {token,program:owner?.item};
+}
+
+function opposingIce(ice:TokenDocument,other:TokenDocument) {
+  const defending=(token:TokenDocument)=>deployedBy(token)?.run.netOwner ?? !!get(token,scope+"generatedIce");
+  return defending(ice)!==defending(other);
 }
 
 const die=async(formula:string)=>Number.isFinite(Number(formula)) ? Number(formula) : (await new Roll(formula).evaluate()).total!;
 
-async function iceDamageSpec(profile:IceAttackProfile,actor:Actor,program?:Item) {
-  if (!profile.damage || !program && profile.target==="program") return;
-  return {formula:profile.damage,label:program ? "REZ Damage" : "Brain Damage",
-    multiplier:program ? 1 : brainMultiplier(actor),reduction:program ? 0 : await brainDamageReduction(actor)};
+async function iceDamageSpec(profile:IceAttackProfile,actor:Actor,program?:Item,iceTarget=false) {
+  const rez=!!program || iceTarget;
+  if (!profile.damage || !rez && profile.target==="program") return;
+  return {formula:profile.damage,label:rez ? "REZ Damage" : "Brain Damage",
+    multiplier:rez ? 1 : brainMultiplier(actor),reduction:rez ? 0 : await brainDamageReduction(actor)};
+}
+
+async function damageIceToken(actor:Actor,amount:number) {
+  const previous=stat(actor,"rez");
+  const rez=Math.max(0,previous-amount);
+  await saveChecked(actor,{"system.stats.rez.value":rez});
+  return {previous,rez};
 }
 
 async function damageProgram(ice:TokenDocument,actor:Actor,program:Item,amount:number) {
@@ -169,12 +190,13 @@ async function timedEffects(profile:IceAttackProfile) {
   return effects;
 }
 
-async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"combatId">,profile:IceAttackProfile,program?:Item,damage?:PendingDamage) {
+async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"combatId">,profile:IceAttackProfile,program?:Item,damage?:PendingDamage,iceTarget?:TokenDocument) {
   const details:string[]=[];
   const damageRolls:NetDamageRoll[]=[];
   const combat=run.combatId ? game.combats?.get(run.combatId) : undefined;
-  const planned=planNetEffects(actor,ice.name,await timedEffects(profile),combat);
-  if (!program) for (const effect of profile.effects) {
+  const effects=iceTarget ? profile.effects.filter(effect=>effect.kind==="manual" || effect.kind==="program" && effect.target==="hit") : profile.effects;
+  const planned=planNetEffects(actor,ice.name,await timedEffects({...profile,effects}),combat);
+  if (!program && !iceTarget) for (const effect of effects) {
     if (effect.kind==="program") details.push(...await applyProgramEffect(actor,effect));
   }
   const recorded=damage?.rolls?.[0];
@@ -193,6 +215,10 @@ async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"comb
           if(bonus)details.push(bonus);
         } else details.push(program.name+" derezzed.");
       }
+    } else if (iceTarget?.actor) {
+      const {previous,rez}=await damageIceToken(iceTarget.actor,amount);
+      details.push(iceTarget.name+" lost "+(previous-rez)+" REZ.");
+      if (!rez) details.push(iceTarget.name+" derezzed.");
     } else {
       const hp=get(actor,runnerHpPath);
       const applied=Math.max(0,amount-reduction)*(damage.specs[0]!.multiplier ?? 1);
@@ -205,7 +231,7 @@ async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"comb
   let eject=false;
   const modifiers:Partial<Record<IceCheck,number>>={};
   const hasCheckTarget=!!checksFromIce(ice) || !!get(ice,scope+"skunkTarget");
-  for (const effect of profile.effects) {
+  for (const effect of effects) {
     if (effect.kind==="program" && program) details.push(...await applyProgramEffect(actor,effect,program));
     if (effect.kind==="ignite") details.push(await igniteRunner(actor,effect));
     if (effect.kind==="checks" && !hasCheckTarget) {
@@ -290,19 +316,25 @@ async function sendIceCheck(scene:Scene,run:NetRun,ice:TokenDocument,data:Engage
   const actor=runnerBody(scene,run)?.actor;
   if (!actor || !ice.actor) return;
   const profile=attackProfile(ice);
-  const program=!speed && profile.target==="program" ? randomProgram(ice,actor) : undefined;
-  if (!speed && profile.target==="program" && !program) return;
+  const target=targetIce(ice,data);
+  if (data.targetIceId && !target) return;
+  const program=target ? target.program : !speed && profile.target==="program" ? randomProgram(ice,actor) : undefined;
+  if (!speed && profile.target==="program" && !program && !target) return;
   const roll=await netCheck([{label:speed ? "Speed" : "ATK",value:stat(ice.actor,speed ? "spd" : "atk")+(speed?deckSpeed(ice):0)}],undefined,undefined,speed ? "ICE Speed" : ice.name+" · Attack");
   const pending=await openExchange(scene,run.id,{attack:roll.total,attackBreakdown:roll.breakdown,attackHTML:roll.html,attackDice:roll.diceJSON,
-    title:ice.name+(speed ? " Ambush" : " Attack"),attacker:ice.name,target:program?.name ?? actor.name,turn:"",iceProfile:profile,
-    ...(program ? {defense:{label:"Program DEF",value:programDefense(ice,program)}} : {}),
+    title:ice.name+(speed ? " Ambush" : " Attack"),attacker:ice.name,target:target?.token.name ?? program?.name ?? actor.name,turn:"",iceProfile:profile,
+    ...(target ? {defense:speed ? {label:"ICE Speed",value:stat(target.token.actor!,"spd")+deckSpeed(target.token)} :
+      {label:"ICE DEF",value:stat(target.token.actor!,"def")}} :
+      program ? {defense:{label:"Program DEF",value:programDefense(ice,program)}} : {}),
+    ...(target ? {automaticDefense:true} : {}),
     activity:{id:speed ? "ice-ambush" : "ice-attack",target:ice.id!,targetProgram:program?.id ?? undefined}},actor);
   const seen=get(ice,scope+"iceSeen") as string[]|undefined;
   try {
-    await saveChecked(ice,{[engagementPath]:{...data,pending,...(speed ? {seenBeforeAmbush:seen?.includes(run.id) ?? false} : {})},
-      ...(speed ? {[scope+"iceSeen"]:[...new Set([...(seen ?? []),run.id])]} : {})});
+    await saveChecked(ice,{[engagementPath]:{...data,pending,...(speed && !target ? {seenBeforeAmbush:seen?.includes(run.id) ?? false} : {})},
+      ...(speed && !target ? {[scope+"iceSeen"]:[...new Set([...(seen ?? []),run.id])]} : {})});
   }
   catch (error) { await finishExchange(pending,"cancelled"); throw error; }
+  if (target) await resolveIceCheck(scene,run,pending.messageId,game.user!,false);
 }
 
 export const pursuingIce=(ice:TokenDocument,run:NetRun)=>engagement(ice)?.runId===run.id;
@@ -310,12 +342,15 @@ export const pendingIce=(scene:Scene,run:NetRun)=>!!get(scene.tokens.get(run.ava
   scene.tokens.some(token=>pursuingIce(token,run) && !!engagement(token)?.pending);
 
 function hasEligibleTarget(ice:TokenDocument,actor?:Actor|null) {
-  return attackProfile(ice).target!=="program" || !!actor && targetablePrograms(ice,actor).length>0;
+  return attackProfile(ice).target!=="program" || !!actor &&
+    targetablePrograms(ice,actor).some(program=>nativeProgramClass(program)!=="Black ICE");
 }
 
 function canAmbush(ice:TokenDocument,run:NetRun) {
   const source=deployedBy(ice);
-  return source ? !!run.netOwner && !source.run.netOwner : !run.netOwner;
+  if (!source) return !run.netOwner;
+  if (source.run.id===run.id) return false;
+  return attackProfile(ice).target==="program" ? !!source.run.netOwner!==!!run.netOwner : !!run.netOwner && !source.run.netOwner;
 }
 
 function waitingIce(scene:Scene,run:NetRun,floorId:string,actor?:Actor|null,passedIds:readonly string[]=[]) {
@@ -411,9 +446,9 @@ async function discardUnusedIceEncounter(scene:Scene,combatId:string) {
 }
 
 async function chase(scene:Scene,ice:TokenDocument,run:NetRun) {
-  const avatar=scene.tokens.get(run.avatarId);
-  const floor=avatar && tokenRoom(scene,avatar);
   const state=engagement(ice);
+  const avatar=state?.targetIceId ? targetIce(ice,state)?.token : scene.tokens.get(run.avatarId);
+  const floor=avatar && tokenRoom(scene,avatar);
   if (!avatar || !floor || !state || tokenRoom(scene,ice)?.id===floor.id) return;
   const bounds=roomBounds(scene,floor);
   const size=scene.grid.size;
@@ -490,11 +525,19 @@ async function startIceEncounter(combat:Combat) {
   const ids=new Set(scenes.flatMap(scene=>runnersFor(scene).filter(run=>run.combatId===combat.id).map(run=>run.combatantId)));
   const rows=combat.combatants.filter(row=>ids.has(row.id!) && row.initiative==null && !row.isDefeated);
   if (rows.length) await rollNetInitiative(combat,rows);
-  if (combat.started || !get(combat,initiativePath) || combat.combatants.some(row=>row.initiative==null && !row.isDefeated) ||
-    scenes.some(scene=>runnersFor(scene).some(run=>run.combatId===combat.id && pendingIce(scene,run)))) return;
-  const ice=combat.combatants.filter(row=>!!get(row,combatantPath)).sort((a,b)=>(a.initiative ?? 0)-(b.initiative ?? 0));
-  const top=Math.max(...combat.combatants.filter(row=>!get(row,combatantPath)).map(row=>row.initiative ?? 0));
-  if (ice.length) await combat.updateEmbeddedDocuments("Combatant",ice.map((row,index)=>({_id:row.id!,initiative:top+index+1})));
+  if (combat.started || !get(combat,initiativePath)) return;
+  const waiting=combat.combatants.some(row=>row.initiative==null && !row.isDefeated) ||
+    scenes.some(scene=>runnersFor(scene).some(run=>run.combatId===combat.id && pendingIce(scene,run)));
+  if (!waiting) {
+    const ice=combat.combatants.filter(row=>!!get(row,combatantPath)).sort((a,b)=>(a.initiative ?? 0)-(b.initiative ?? 0));
+    const top=Math.max(...combat.combatants.filter(row=>!get(row,combatantPath)).map(row=>row.initiative ?? 0));
+    if (ice.length) await combat.updateEmbeddedDocuments("Combatant",ice.map((row,index)=>({_id:row.id!,initiative:top+index+1})));
+  }
+  for (const scene of scenes) {
+    if (runnersFor(scene).some(run=>run.combatId===combat.id && !run.netOwner && !run.exiting && !isStealthed(scene,run)))
+      await enlistNetDemons(combat,scene);
+  }
+  if (waiting) return;
   await combat.startCombat();
   await combat.update({[scope+"-=iceInitiativePending"]:null});
   await playIceTurn(combat);
@@ -549,6 +592,7 @@ export async function enterIceFloor(avatar:TokenDocument, recheck=false, stageAm
   for (const ice of scene.tokens) {
     if (!isICE(ice)) continue;
     if (pursuingIce(ice,run)) {
+      if (engagement(ice)?.targetIceId) continue;
       const slide=engagement(ice)?.slideFloor;
       if ((run.netOwner && !deployedBy(ice)) || (slide && slide!==floor.id)) await releaseIce(ice);
       else if (isLive(ice)) await chase(scene,ice,run);
@@ -574,6 +618,43 @@ export async function enterIceFloor(avatar:TokenDocument, recheck=false, stageAm
 
 export function recheckIceFloor(avatar:TokenDocument) {
   return enterIceFloor(avatar,true);
+}
+
+async function enterWaitingIceRange(token:TokenDocument) {
+  const scene=token.parent;
+  if (!scene || !token.id || !isLive(token)) return;
+  const owner=deployedBy(token);
+  const floor=tokenRoom(scene,token);
+  if (owner?.run.exiting || !floor || get(token,checkedFloorPath)===floor.id) return;
+  for (const ice of scene.tokens) {
+    if (ice===token || !isLive(ice)) continue;
+    const data=engagement(ice);
+    if (data?.targetIceId===token.id) {
+      const runner=runnersFor(scene).find(member=>member.id===data.runId);
+      if (runner) await chase(scene,ice,runner);
+      continue;
+    }
+    if (data || attackProfile(ice).target!=="program" || !opposingIce(ice,token) || tokenRoom(scene,ice)?.id!==floor.id) continue;
+    const runner=owner?.run ?? deployedBy(ice)?.run;
+    if (!runner || runner.exiting) continue;
+    const combatant=await enlistIce(scene,runner,ice);
+    const combat=game.combats?.get(combatant.combatId);
+    try {
+      await sendIceCheck(scene,runner,ice,{...combatant,targetIceId:token.id,lastRound:combat?.round || 1},true);
+      await requestNetInitiative(scene,combat);
+      if (combat && !combat.started) await startIceEncounter(combat);
+    } catch (error) {
+      if (engagement(ice)) await releaseIce(ice);
+      else await combat?.deleteEmbeddedDocuments("Combatant",[combatant.rowId]);
+      throw error;
+    }
+  }
+  await token.update({[checkedFloorPath]:floor.id});
+}
+
+export async function checkSpawnedIce(avatar:TokenDocument,item:Item) {
+  const token=programToken(avatar,item);
+  if (token) await enterWaitingIceRange(token);
 }
 
 async function resolveIceStealth(scene:Scene,run:NetRun,avatar:TokenDocument,pending:NetExchange,user:User,cancel:boolean,input?:NetRollOptions,damage?:PendingDamage) {
@@ -647,8 +728,10 @@ export async function resolveIceCheck(scene:Scene,run:NetRun,messageId:string|un
   if (!user.isGM && (cancel || !actor?.testUserPermission(user,"OWNER"))) throw Error("Only a GM or the runner's owner can resolve Black ICE defense.");
   const speed=pending.activity.id==="ice-ambush";
   const opening=state.openingAmbush===true;
-  if (cancel || !actor || !isLive(ice)) {
-    if (speed || !actor || !isLive(ice)) {
+  const target=targetIce(ice,state);
+  const missingTarget=!!state.targetIceId && !target;
+  if (cancel || !actor || !isLive(ice) || missingTarget) {
+    if (speed || !actor || !isLive(ice) || missingTarget) {
       await releaseIce(ice,speed);
       await discardUnusedIceEncounter(scene,state.combatId);
       if (opening && combat) await playIceTurn(combat);
@@ -661,24 +744,26 @@ export async function resolveIceCheck(scene:Scene,run:NetRun,messageId:string|un
   }
   const profile=attackProfile(ice,pending);
   const program=pending.activity.targetProgram ? targetablePrograms(ice,actor).find(entry=>entry.id===pending.activity.targetProgram) : undefined;
-  const speedBonus=speed ? netBonus(actor,"speed") : 0;
-  const options=netRollOptions(input);
+  const speedBonus=speed && !target ? netBonus(actor,"speed") : 0;
+  const options=netRollOptions(target ? undefined : input);
   const result=await withNetLuck(actor,options.luck,async()=>{
-    const terms=program ? [{label:"Program DEF",value:programDefense(ice,program)}] :
+    const terms=target && pending.defense ? [pending.defense] :
+      program ? [{label:"Program DEF",value:programDefense(ice,program)}] :
       [{label:"Interface",value:interfaceRank(actor)},...iceCheckTerms(scene,run,speed ? "speed" : "defense")];
     if (speedBonus) terms.push({label:"Speed bonus",value:speedBonus});
-    const defense=damage?.defense ?? await netCheck(terms,options,undefined,speed ? "Runner Speed" : "Defense");
+    const defense=damage?.defense ?? await netCheck(terms,options,undefined,speed ? target ? "ICE Speed" : "Runner Speed" : "Defense");
     defense.rollerId ??= user.id ?? undefined;
     const hit=pending.attack>defense.total;
-    const affectedProgram=damage?.targetProgram ? targetablePrograms(ice,actor).find(item=>item.id===damage.targetProgram) :
+    const affectedProgram=target ? target.program :
+      damage?.targetProgram ? targetablePrograms(ice,actor).find(item=>item.id===damage.targetProgram) :
       speed && profile.target==="program" && !damage ? randomProgram(ice,actor) : program;
-    const eligible=profile.target!=="program" || !!affectedProgram;
+    const eligible=profile.target!=="program" || !!affectedProgram || !!target;
     if (hit && eligible && !damage) {
-      const spec=await iceDamageSpec(profile,actor,affectedProgram);
-      await offerDamage(pending,defense,spec ? [spec] : [],null,affectedProgram?.name ?? actor.name,affectedProgram?.id ?? undefined);
+      const spec=await iceDamageSpec(profile,actor,affectedProgram,!!target);
+      await offerDamage(pending,defense,spec ? [spec] : [],null,target?.token.name ?? affectedProgram?.name ?? actor.name,affectedProgram?.id ?? undefined);
       return true as const;
     }
-    const outcome=hit && eligible ? await applyHit(ice,actor,run,profile,affectedProgram,damage) : undefined;
+    const outcome=hit && eligible ? await applyHit(ice,actor,run,profile,affectedProgram,damage,target?.token) : undefined;
     const detail=outcome?.detail ?? (!eligible ? "No active program to affect. The ICE keeps pursuing." : undefined);
     await saveChecked(ice,{[engagementPath+".-=pending"]:null,
       ...(speed ? {[engagementPath+".lastRound"]:combat?.round || 1} : {}),
@@ -692,6 +777,7 @@ export async function resolveIceCheck(scene:Scene,run:NetRun,messageId:string|un
   if (result===true && (!speed || opening) && combat && !engagement(ice)?.pending) {
     await finishIceTurn(combat,state.rowId,state.lastRound);
   }
+  if (target && combat && !combat.started && !engagement(ice)?.pending) await startIceEncounter(combat);
   return result;
 }
 
@@ -735,7 +821,8 @@ async function playIceTurn(combat:Combat) {
   if (data.pending || run.exiting || get(scene.tokens.get(run.avatarId) ?? {},exitPath)) return;
   if ((data.lastRound ?? -1)>=round) return finishIceTurn(combat,row.id,round);
   const actor=runnerBody(scene,run)?.actor;
-  if (!actor || !hasEligibleTarget(ice,actor)) {
+  if (data.targetIceId && !targetIce(ice,data)) return releaseIce(ice);
+  if (!actor || !data.targetIceId && !hasEligibleTarget(ice,actor)) {
     await ice.update({[engagementPath+".lastRound"]:round,[engagementPath+".-=openingAmbush"]:null});
     return finishIceTurn(combat,row.id,round);
   }
@@ -775,9 +862,11 @@ export function registerBlackICE() {
     if (row.parent && changes.initiative!=null) resume(row.parent);
   });
   Hooks.on("updateToken",(token,changes)=>{
-    if (!game.user?.isActiveGM || !(get(token,scope+"runId") || token.parent && runnersFor(token.parent).some(r=>r.resident && r.avatarId===token.id)) ||
-        changes.x===undefined && changes.y===undefined && changes.elevation===undefined) return;
-    void onGMQueue(()=>enterIceFloor(token),token.parent ? sceneResources(token.parent) : undefined).catch(console.error);
+    const scene=token.parent;
+    if (!game.user?.isActiveGM || !scene || changes.x===undefined && changes.y===undefined && changes.elevation===undefined) return;
+    const runner=get(token,scope+"runId") || runnersFor(scene).some(r=>r.resident && r.avatarId===token.id);
+    if (runner || isICE(token))
+      void onGMQueue(()=>runner ? enterIceFloor(token) : enterWaitingIceRange(token),sceneResources(scene)).catch(console.error);
   });
   Hooks.on("combatStart",(combat,update)=>{
     if (!get(combat,initiativePath)) return;
@@ -816,12 +905,17 @@ export function registerBlackICE() {
   });
   Hooks.on("deleteToken",ice=>{
     const data=engagement(ice);
-    if (!game.user?.isActiveGM || !data) return;
+    const scene=ice.parent;
+    if (!game.user?.isActiveGM || !scene) return;
+    const pursuers=scene.tokens.filter(token=>engagement(token)?.targetIceId===ice.id);
+    if (!data && !pursuers.length) return;
     void onGMQueue(async()=>{
+      for (const token of pursuers) if (engagement(token)?.targetIceId===ice.id) await releaseIce(token);
+      if (!data) return;
       const combat=game.combats?.get(data.combatId);
       if (combat?.combatants.has(data.rowId)) await combat.deleteEmbeddedDocuments("Combatant",[data.rowId]);
       if (data.pending) await finishExchange(data.pending,"cancelled");
-    },["Combat."+data.combatId,...(ice.parent ? sceneResources(ice.parent) : [])]).catch(console.error);
+    },sceneResources(scene)).catch(console.error);
   });
 }
 
@@ -832,11 +926,14 @@ export async function directIce(scene:Scene,owner:NetRun,item:Item,targetId:stri
   if(!target || !floor || avatarRoom(scene,target)?.id!==floor.id || !ice || !isLive(ice) ||
      deployedBy(ice)?.run.id!==owner.id || tokenRoom(scene,ice)?.id!==floor.id || engagement(ice))
     throw Error("Choose another runner on the same floor as your waiting Black ICE.");
-  if(!hasEligibleTarget(ice,runnerBody(scene,target)?.actor))throw Error("No eligible programs are active.");
+  const actor=runnerBody(scene,target)?.actor;
+  const deployed=!hasEligibleTarget(ice,actor) && actor ? targetablePrograms(ice,actor)
+    .map(program=>programToken(ice,program)).find(token=>token && isLive(token) && tokenRoom(scene,token)?.id===floor.id) : undefined;
+  if(!deployed && !hasEligibleTarget(ice,actor))throw Error("No eligible programs are active.");
   const data=await enlistIce(scene,target,ice);
   const combat=game.combats?.get(data.combatId);
   try{
-    await sendIceCheck(scene,target,ice,{...data,lastRound:combat?.round||1},true);
+    await sendIceCheck(scene,target,ice,{...data,...(deployed ? {targetIceId:deployed.id!} : {}),lastRound:combat?.round||1},true);
     await requestNetInitiative(scene,combat);
   }catch(error){
     await combat?.deleteEmbeddedDocuments("Combatant",[data.rowId]);

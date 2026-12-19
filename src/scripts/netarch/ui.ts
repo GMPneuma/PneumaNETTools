@@ -1,4 +1,5 @@
-import {commandOnly} from "./changed-fields.js";
+import {changesSeatFields,commandOnly} from "./changed-fields.js";
+import { NETWORK_COLOR_PATH } from "../network.js";
 import {SceneWindow} from "./scene-window.js";
 import {addSceneButton, type SceneTools} from "./scene-controls.js";
 import type {APChanges, APDetails, ScannerOptions} from "./data.js";
@@ -35,6 +36,8 @@ export class APEditor extends SceneWindow {
   static override DEFAULT_OPTIONS: typeof foundry.applications.api.ApplicationV2.DEFAULT_OPTIONS = {classes: ["pneuma-scanner", "pneuma-ap-editor"], window: {title: "Access Point"}, position: {width: 440, height: "auto"}};
   static override PARTS = {body: {template: `modules/${MODULE_ID}/templates/ap-editor.hbs`}};
   protected override closeAfterSave = true;
+  private unassignedColor?: string;
+  private stopColorRefresh?: () => void;
 
   override getData() {
     const data = apData(this.object);
@@ -58,23 +61,68 @@ export class APEditor extends SceneWindow {
         await sheet.render(true);
       } catch (error) { report(error); }
     });
-    root.querySelector<HTMLInputElement>('[name="netarch"]')!.addEventListener("change", (event) => {
-      root.querySelector<HTMLInputElement>('[name="color"]')!.value = colorFor((event.target as HTMLInputElement).value, this.object.parent);
-      root.querySelector<HTMLInputElement>('[name="color"]')!.disabled = !(event.target as HTMLInputElement).value;
-      root.querySelector<HTMLInputElement>('[data-action="open-netarch"]')!.disabled = !(event.target as HTMLInputElement).value;
+    const select=root.querySelector<HTMLSelectElement>('[name="netarch"]')!;
+    const color=root.querySelector<HTMLInputElement>('[name="color"]')!;
+    const edit=root.querySelector<HTMLButtonElement>('[data-action="open-netarch"]')!;
+    const create=root.querySelector<HTMLButtonElement>('[data-action="create-netarch"]')!;
+    const notes=root.querySelector<HTMLElement>(".ap-color-notes")!;
+    const syncColor=()=>{
+      const uuid=select.value;
+      color.value=(uuid ? undefined : this.unassignedColor) ?? colorFor(uuid,this.object.parent);
+      color.disabled=!!uuid;
+      create.hidden=!!uuid;
+      edit.hidden=!uuid;
+      edit.disabled=!uuid || (typeof fromUuidSync==="function" && !fromUuidSync(uuid));
+      notes.textContent=uuid ? "Inherited from the selected NET Architecture." : "Shared by unassigned Access Points in this scene.";
+    };
+    color.addEventListener("input",()=>{if (!select.value) this.unassignedColor=color.value;});
+    select.addEventListener("change",syncColor);
+    syncColor();
+    this.stopColorRefresh?.();
+    const onItem=Hooks.on("updateItem",(item,changes)=>{
+      if (item.uuid===select.value && changesSeatFields(changes,[NETWORK_COLOR_PATH])) syncColor();
     });
-    root.querySelector<HTMLInputElement>('[data-action="open-netarch"]')!.addEventListener("click", async () => {
-      const uuid = root.querySelector<HTMLInputElement>('[name="netarch"]')!.value;
+    const onScene=Hooks.on("updateScene",(scene,changes)=>{
+      if (!select.value && scene===this.object.parent && changesSeatFields(changes,[`flags.${MODULE_ID}.unassignedColor`])) syncColor();
+    });
+    this.stopColorRefresh=()=>{Hooks.off("updateItem",onItem);Hooks.off("updateScene",onScene);};
+    create.addEventListener("click",async()=>{
+      create.disabled=true;
       try {
+        requireGM();
+        const scene=this.object.parent;
+        if (!scene) throw Error("The Access Point scene is unavailable.");
+        const {promptForNetArch}=await import("../interface.js");
+        const uuid=await promptForNetArch(scene);
+        if (!uuid) return;
+        const item=await fromUuid(uuid as `Item.${string}`);
+        if (!item || !("name" in item)) throw Error("The new NET Architecture is unavailable.");
+        select.add(new Option(String(item.name),uuid));
+        select.value=uuid;
+        syncColor();
+      } catch (error) { report(error); }
+      finally { create.disabled=false; }
+    });
+    edit.addEventListener("click", async () => {
+      const uuid=select.value;
+      try {
+        requireGM();
         const item = uuid ? await fromUuid(uuid as `Item.${string}`) : null;
         if (!item || !("type" in item) || String(item.type) !== "netarch") throw new Error("This NET Architecture is no longer available.");
-        (item as Item).sheet?.render(true);
+        const {openArchitectureEditor}=await import("../architecture-editor.js");
+        await openArchitectureEditor(item as Item);
       } catch (error) { report(error); }
     });
   }
 
   protected override async saveForm(_event: Event, data: Record<string, unknown>) {
-    await saveAP(this.object, data as unknown as APDetails);
+    await saveAP(this.object, {...(data as unknown as APDetails),unassignedColor:this.unassignedColor});
+  }
+
+  protected override _onClose(options: object) {
+    this.stopColorRefresh?.();
+    this.stopColorRefresh=undefined;
+    super._onClose(options);
   }
 }
 
