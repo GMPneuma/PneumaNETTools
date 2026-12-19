@@ -185,7 +185,7 @@ These controls require a Demon actor. Older Demon floor objects are markers. Rem
 
 ## Cyberdecks and hardware
 
-Open the **Black ICE Programs** compendium from **Pneuma's NETTools**. Drag a program onto a character sheet and install it on the cyberdeck. As GM, set the starting stats on the matching Black ICE actor or import a configured actor and assign it in **NET Catalog → NET Objects**. Each new spawn reads the assigned actor's current stats and starts with full REZ. Existing tokens track their own REZ. Ordinary RED program items and copies from the 0.8.1 world compendium use their own item stats.
+In **Compendium Packs → NetTools**, open **Black ICE Programs**. Drag a program onto a character sheet and install it on the cyberdeck. As GM, set the starting stats on the matching Black ICE actor or import a configured actor and assign it in **NET Catalog → NET Objects**. Each new spawn reads the assigned actor's current stats and starts with full REZ. Existing tokens track their own REZ. Ordinary RED program items and copies from the 0.8.1 world compendium use their own item stats.
 
 NETTools reads the equipped RED cyberdeck and its installed upgrades. It recognizes compendium source IDs and also checks item names. Unequipped decks and loose hardware grant no bonuses. GMs can disable individual rules, edit descriptions, and adjust the listed numeric values. RED and the table handle installation restrictions.
 

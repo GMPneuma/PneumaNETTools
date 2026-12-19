@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {access, mkdtemp, readFile, rm} from "node:fs/promises";
+import {access, cp, mkdtemp, readdir, readFile, rm} from "node:fs/promises";
 import {resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {extractPack} from "@foundryvtt/foundryvtt-cli";
@@ -173,11 +173,21 @@ test("the bundled compendium has one actor-backed two-slot program for each stoc
   const pack=manifest.packs.find(pack=>pack.name==="black-ice-programs");
   assert.equal(pack.type,"Item");
   assert.equal(pack.ownership.PLAYER,"OBSERVER");
+  assert.ok(manifest.packFolders.find(folder=>folder.name==="NetTools")?.packs.includes(pack.name));
+  assert.equal(pack.banner,"modules/pneuma-nettools/assets/PneumaCompendiumBanner.png");
+  await access(new URL("../dist/assets/PneumaCompendiumBanner.png",import.meta.url));
+  const packPath=resolve(import.meta.dirname,"../dist",pack.path);
+  const files=await readdir(packPath);
+  assert.ok(files.includes("CURRENT"));
+  assert.ok(files.some(file=>/^\d+\.log$/.test(file)));
+  assert.equal(files.some(file=>["LOCK","LOG","LOG.old"].includes(file)),false);
   const prefix=resolve(tmpdir(),"pnt-ice-pack-test-");
   const extracted=await mkdtemp(prefix);
+  const packCopy=resolve(extracted,"pack");
   const items=[];
   try {
-    await extractPack(resolve(import.meta.dirname,"../dist",pack.path),extracted,{
+    await cp(packPath,packCopy,{recursive:true});
+    await extractPack(packCopy,resolve(extracted,"items"),{
       transformEntry(item,context) {
         assert.equal(context.documentType,"Item");
         items.push(item);

@@ -19,6 +19,7 @@ execFileSync(process.execPath, [compiler, "-p", "tsconfig.json"], { cwd: root, s
 await cp(resolve(root, "src/assets"), resolve(root, "dist/assets"), { recursive: true });
 await mkdir(resolve(root, "dist/styles"), { recursive: true });
 const packSources = await mkdtemp(resolve(root, "dist/.black-ice-items-"));
+const packOutput = resolve(root,"dist/packs/black-ice-programs");
 try {
   for (const {id} of templates.filter(row=>row.id.startsWith("ice-"))) {
     const kind=id.slice(4);
@@ -32,7 +33,9 @@ try {
     };
     await writeFile(resolve(packSources,itemId+".json"),JSON.stringify(item));
   }
-  await compilePack(packSources,resolve(root,"dist/packs/black-ice-programs"));
+  await compilePack(packSources,packOutput);
+  // LevelDB recreates these on open. Preserve its numbered recovery logs.
+  await Promise.all(["LOCK","LOG","LOG.old"].map(file=>rm(resolve(packOutput,file),{force:true})));
 } finally {
   if (!packSources.startsWith(resolve(root,"dist/.black-ice-items-"))) throw Error("Invalid compendium staging path.");
   await rm(packSources,{recursive:true,force:true});

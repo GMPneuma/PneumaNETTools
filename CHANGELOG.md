@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 - 2026-12-19
 
-- Bundle a Black ICE Programs compendium with system icons. Programs from this pack read the assigned NET Catalog actor's starting stats when they spawn.
+- Bundle all 12 stock Black ICE programs under **Compendium Packs → NetTools**, with Cyberpunk RED system icons and the Pneuma Compendia banner.
+- Read the assigned NET Catalog actor's current starting stats each time a program from the pack spawns. Each deployed token tracks its own REZ.
+- Exclude LevelDB's runtime lock and diagnostic files from the module build.
 
 ## 0.8.1 - 2026-12-19
 
