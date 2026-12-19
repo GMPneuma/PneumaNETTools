@@ -110,8 +110,70 @@ export async function brainDamageReduction(actor:Actor) {
   return Math.max(0,total);
 }
 
+async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
+  const scene=avatar.parent!;
+  const {catalogActor,isIceEntry,objectCatalog,playerIceArtwork}=await import("./architecture-catalog.js");
+  const {roomAt,tokenRoom}=await import("./net-session.js");
+  const normalize=(name:string)=>name.trim().toLowerCase().replace(/\.+$/,"");
+  const name=normalize(program.name);
+  const entries=objectCatalog();
+  const entry=entries.find(row=>row.id==="ice-"+name) ??
+    entries.find(row=>isIceEntry(row) && normalize(row.label)===name);
+  const template=(entry && catalogActor(entry)) ??
+    game.actors?.find(actor=>String(actor.type)==="blackIce" && normalize(actor.name)===name);
+  const system=game.system?.id ?? "cyberpunk-red-core";
+  const flag="flags."+system;
+  const {x,y,elevation}=avatar._source;
+  const size=scene.grid.size;
+  const floor=tokenRoom(scene,avatar);
+  const adjacent=[[x+size,y],[x-size,y],[x,y+size],[x,y-size]] as const;
+  const position=adjacent.find(([left,top])=>
+    (!floor || roomAt(scene,left+size/2,top+size/2,elevation)?.id===floor.id) &&
+    !scene.tokens.some(other=>other.x===left && other.y===top && other.elevation===elevation)) ?? [x,y];
+  const placement={x:position[0],y:position[1],elevation};
+  let token:TokenDocument|undefined;
+  try {
+    if (template) {
+      const stats=Object.fromEntries(["per","spd","atk","def","rez"].map(key=>[key,get(program,"system."+key)])
+        .filter(([,value])=>value!==undefined));
+      [token]=await scene.createEmbeddedDocuments("Token",[{
+        ...placement,name:program.name,actorId:template.id,actorLink:false,width:1,height:1,hidden:false,
+        disposition:avatar.disposition,sight:{enabled:false},
+        texture:{src:playerIceArtwork(program.name,template.id) || template.prototypeToken.texture.src || template.img},
+        flags:{[system]:{netrunnerTokenId:avatar.id,sourceCyberdeckId:deck.id,programUUID:program.uuid,sceneId:scene.id}},
+        delta:{system:{stats,class:get(program,"system.blackIceType"),notes:get(program,"system.description.value")}},
+      }]);
+    } else {
+      // RED can provision a world actor for a custom program without a catalog actor.
+      await deck.rezProgram?.(program,avatar);
+      const id=get(program,flag+".biTokenId");
+      const created=typeof id==="string" ? scene.tokens.get(id) : undefined;
+      if (created && get(created,flag+".programUUID")===program.uuid &&
+          get(created,flag+".netrunnerTokenId")===avatar.id) {
+        token=created;
+        const art=playerIceArtwork(program.name,token.actorId);
+        await token.update({...placement,...(art ? {texture:{src:art}} : {})},{animation:{duration:0}});
+      }
+    }
+    if (!token?.id || !token.actor) throw Error("Could not spawn "+program.name+" on this NET floor.");
+    await program.update({"system.isRezzed":true,[flag+".biTokenId"]:token.id,[flag+".sceneId"]:scene.id} as Record<string,unknown>);
+    if (!activeProgram(program) || get(program,flag+".biTokenId")!==token.id)
+      throw Error("Could not link "+program.name+" to its spawned token.");
+  } catch (error) {
+    if (token?.id) await scene.deleteEmbeddedDocuments("Token",[token.id]);
+    if (activeProgram(program)) await program.update({
+      "system.isRezzed":false,[flag+".-=biTokenId"]:null,[flag+".-=sceneId"]:null,
+    } as Record<string,unknown>);
+    throw error;
+  }
+}
+
 export async function changeProgram(actor:Actor,program:Item,activate:boolean,avatar?:TokenDocument) {
   const deck=equippedDeck(actor);
+  if (activate && nativeProgramClass(program)==="Black ICE") {
+    if (!deck || !avatar?.parent) throw Error("Choose a connected NET avatar to spawn Black ICE.");
+    return spawnBlackIce(deck,program,avatar);
+  }
   if (activate && deck?.rezProgram) await deck.rezProgram(program,avatar);
   else if (!activate && deck?.derezProgram) {
     await deck.derezProgram(program);
@@ -121,23 +183,6 @@ export async function changeProgram(actor:Actor,program:Item,activate:boolean,av
   }
   else await program.update({"system.isRezzed":activate} as Record<string,unknown>);
   if (get(program,"system.isRezzed")!==activate) throw Error("Cyberpunk RED did not update the program’s activation state.");
-  if (activate && nativeProgramClass(program)==="Black ICE") {
-    const flag="flags."+(game.system?.id ?? "cyberpunk-red-core");
-    const id=get(program,flag+".biTokenId");
-    const scene=avatar?.parent;
-    const token=typeof id==="string" ? scene?.tokens.get(id) : undefined;
-    if (!scene || !token) {
-      await changeProgram(actor,program,false);
-      throw Error("Cyberpunk RED did not place the Black ICE token on this NET scene.");
-    }
-    await program.update({[flag+".biTokenId"]:id,[flag+".sceneId"]:scene.id});
-    const {playerIceArtwork}=await import("./architecture-catalog.js");
-    const art=playerIceArtwork(program.name,token.actorId);
-    if (art && art!==token.texture.src) {
-      await token.update({texture:{src:art}},{animation:{duration:0}})
-        .catch(error=>ui.notifications?.warn("Could not apply player artwork for "+program.name+". "+String(error.message ?? error)));
-    }
-  }
 }
 
 const abilities:Record<string,string>={backdoor:"backdoor",cloak:"cloak",control:"control","eye-dee":"eyedee",pathfinder:"pathfinder",slide:"slide",zap:"zap",defense:"defense"};

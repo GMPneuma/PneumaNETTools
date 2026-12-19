@@ -1447,7 +1447,18 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     assert.ok(await objects.getByText("No matching objects").isVisible());
     await search.fill("");
     assert.deepEqual(await openGroups(),initialGroups);
+    const createBlackIce=page.getByRole("button",{name:"Create Black ICE Programs"});
+    assert.equal(await createBlackIce.isVisible(),false);
     await tab("Programs");
+    await page.evaluate(()=>{
+      game.packs=[{documentName:"Actor",collection:"world.ice",metadata:{label:"ICE Actors",packageName:"Test"}}];
+      foundry.applications.api.DialogV2.prompt=async({content})=>{
+        window.iceSourceOptions=Array.from(content.querySelector("select").options).map(option=>option.value);
+        return null;
+      };
+    });
+    await createBlackIce.click();
+    assert.deepEqual(await page.evaluate(()=>window.iceSourceOptions),["","world.ice"]);
     const programs = pairs[1][0];
     const programDetail=pairs[1][1];
     const folder = label => programs.locator("details").filter({has:page.getByText(label,{exact:true}).and(page.locator("summary"))});

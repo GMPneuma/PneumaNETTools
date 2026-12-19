@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 - 2026-12-19
+
+- Create installable Black ICE programs from existing world actors or an Actor compendium. The resulting world compendium uses the Cyberpunk RED system icons.
+- Spawn correctly classified deck Black ICE as a separate, targetable token on the runner's floor. Apply the optional player artwork and link the token before marking the program rezzed.
+
 ## 0.8.0 - 2026-12-19
 
 - Add configurable network colors, inherited Access Point colors, and shortcuts to create or edit the assigned NetArch.

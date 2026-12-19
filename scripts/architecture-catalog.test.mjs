@@ -9,6 +9,7 @@ import {
 } from "../dist/scripts/architecture-catalog.js";
 import {iceStats, newIceEffect, stockIceProfiles} from "../dist/scripts/ice-attack-profile.js";
 import {changeProgram} from "../dist/scripts/native-net.js";
+import {fillBlackIcePrograms} from "../dist/scripts/black-ice-programs.js";
 
 let stored, registration;
 beforeEach(() => {
@@ -85,29 +86,103 @@ test("stock and custom ICE keep a world actor reference and use its current port
     ["interface", "actions", "combatNumber", "maxRez"]);
 });
 
-test("native NET Tools spawn applies catalog player artwork to the deployed token only", async () => {
+test("Wisp spawns as a separate token on the runner's floor before marking the program rezzed", async () => {
   foundry.utils.getProperty=(doc,path)=>path.split(".").reduce((value,key)=>value?.[key],doc);
-  stored.overrides["ice-wisp"]={playerArt:"player-wisp.webp"};
-  const template={img:"architecture-wisp.webp"};
-  const token={actorId:"wisp",texture:{src:template.img},async update({texture}){this.texture=texture;}};
-  const scene={id:"net",tokens:new Map([["deployed",token]])};
-  const avatar={parent:scene};
+  stored.overrides["ice-wisp"]={actorUuid:"Actor.custom",playerArt:"player-wisp.webp"};
+  const template={id:"custom",uuid:"Actor.custom",name:"Custom Wisp",type:"blackIce",
+    img:"architecture-wisp.webp",prototypeToken:{texture:{src:"architecture-wisp.webm"}}};
+  game.actors=[template];
   const system="cyberpunk-red-core";
-  const program={name:"Wisp",system:{class:"blackice",isRezzed:false},flags:{[system]:{}},
-    updates:[],async update(changes){this.updates.push(changes);}};
-  const actor={getEquippedCyberdeck:()=>({async rezProgram(item,callingToken){
-    assert.equal(callingToken,avatar);
-    item.system.isRezzed=true;
-    item.flags[system].biTokenId="deployed";
-  }})};
+  const tokens=[];
+  const scene={id:"net",grid:{size:100},tokens,flags:{"pneuma-nettools":{runMap:{rooms:[
+    {id:"runner-floor",bounds:[0,0,200,100]},
+    {id:"next-floor",bounds:[200,0,400,100]},
+  ]}}},
+  async createEmbeddedDocuments(type,[data]){
+    assert.equal(type,"Token");
+    assert.equal(program.system.isRezzed,false);
+    const token={id:"deployed",actor:{type:"blackIce"},...data};
+    tokens.push(token);
+    return [token];
+  }};
+  const avatar={parent:scene,id:"avatar",disposition:1,_source:{x:100,y:0,elevation:4,width:1,height:1},
+    getCenterPoint:({x,y,elevation})=>({x:x+50,y:y+50,elevation})};
+  const program={name:"Wisp",uuid:"Actor.runner.Item.wisp",system:{class:"blackice",isRezzed:false,rez:{value:15,max:15}},
+    flags:{[system]:{}},async update(changes){
+      this.system.isRezzed=changes["system.isRezzed"];
+      this.flags[system]={biTokenId:changes[`flags.${system}.biTokenId`],sceneId:changes[`flags.${system}.sceneId`]};
+    }};
+  const actor={getEquippedCyberdeck:()=>({id:"runner-deck",async rezProgram(){assert.fail("Catalog actor spawns through NET Tools");}})};
   await changeProgram(actor,program,true,avatar);
+  const [token]=tokens;
+  assert.equal(token.actorId,"custom");
+  assert.equal(token.actorLink,false);
+  assert.equal(token.hidden,false);
+  assert.deepEqual([token.x,token.y,token.elevation],[0,0,4]);
   assert.equal(token.texture.src,"player-wisp.webp");
-  assert.equal(template.img,"architecture-wisp.webp");
-  assert.equal(program.updates[0][`flags.${system}.sceneId`],scene.id);
+  assert.deepEqual(token.delta.system.stats.rez,program.system.rez);
+  assert.deepEqual(token.flags[system],{netrunnerTokenId:"avatar",sourceCyberdeckId:"runner-deck",programUUID:program.uuid,sceneId:scene.id});
+  assert.equal(program.system.isRezzed,true);
+  assert.deepEqual(program.flags[system],{biTokenId:"deployed",sceneId:"net"});
+  assert.equal(template.prototypeToken.texture.src,"architecture-wisp.webm");
+
   delete stored.overrides["ice-wisp"].playerArt;
-  token.texture.src=template.img;
+  tokens.length=0;
+  program.system.isRezzed=false;
   await changeProgram(actor,program,true,avatar);
-  assert.equal(token.texture.src,"architecture-wisp.webp");
+  assert.equal(tokens[0].texture.src,"architecture-wisp.webm");
+
+  program.system.isRezzed=false;
+  scene.createEmbeddedDocuments=async()=>[];
+  await assert.rejects(changeProgram(actor,program,true,avatar),/Could not spawn Wisp/);
+  assert.equal(program.system.isRezzed,false);
+});
+
+test("generate the 12 installable Black ICE programs with system icons from the selected Actor pack", async () => {
+  foundry.utils.getProperty=(doc,path)=>path.split(".").reduce((value,key)=>value?.[key],doc);
+  const actors=DEFAULT_OBJECTS.filter(row=>row.id.startsWith("ice-")).map((row,i)=>({
+    id:row.id,name:row.label+".",type:"blackIce",system:{class:row.label==="Killer" ? "antiprogram" : "antipersonnel",
+      stats:{per:i+1,spd:2,atk:3,def:4,rez:{value:1,max:19}},cost:50},
+  }));
+  const source={
+    getIndex:async()=>actors.map(actor=>({_id:actor.id,type:actor.type,name:actor.name})),
+    getDocument:async id=>actors.find(actor=>actor.id===id),
+  };
+  const documents=[];
+  const pack={collection:"world.pneuma-black-ice-programs",documentName:"Item",
+    metadata:{label:"Black ICE Programs",ownership:{GAMEMASTER:"OWNER"}},
+    async configure(config){assert.equal(config.ownership.PLAYER,"OBSERVER");},
+    getIndex:async()=>documents,
+  };
+  game.packs=new Map();
+  globalThis.CompendiumCollection={async createCompendium(data){
+    assert.deepEqual(data,{type:"Item",label:"Black ICE Programs",name:"pneuma-black-ice-programs"});
+    game.packs.set(pack.collection,pack);
+    return pack;
+  }};
+  globalThis.Item={async createDocuments(data,options){
+    assert.deepEqual(options,{pack:pack.collection});
+    documents.push(...data);
+    return data;
+  }};
+  const first=await fillBlackIcePrograms(source);
+  assert.equal(first.created,12);
+  assert.deepEqual(first.missing,[]);
+  for (const item of documents) {
+    assert.equal(item.type,"program");
+    assert.equal(item.system.class,"blackice");
+    assert.equal(item.system.size,2);
+    assert.equal(item.system.isRezzed,false);
+    assert.deepEqual(item.system.rez,{value:19,max:19});
+    assert.equal(item.img,`systems/cyberpunk-red-core/icons/compendium/blackice/${item.name.toLowerCase()}.webp`);
+  }
+  const killer=documents.find(item=>item.name==="Killer");
+  assert.equal(killer.system.blackIceType,"antiprogram");
+  assert.equal(killer.system.damage.blackIce,"4d6");
+  const wisp=documents.find(item=>item.name==="Wisp");
+  assert.equal(wisp.system.blackIceType,"antipersonnel");
+  assert.equal(wisp.system.damage.standard,"1d6");
+  assert.equal((await fillBlackIcePrograms(source)).created,0);
 });
 
 test("custom ICE saves multiple typed effects and keeps all ten stats selectable", async () => {

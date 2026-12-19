@@ -185,6 +185,8 @@ These controls require a Demon actor. Older Demon floor objects are markers. Rem
 
 ## Cyberdecks and hardware
 
+To make installable Black ICE programs, open **NET Catalog → Programs → Create Black ICE Programs** as GM. Choose world actors or an Actor compendium that contains the Black ICE stats. NET Tools creates a **Black ICE Programs** world compendium using the system icons. Players can drag those items onto their sheets and install them normally. Run the tool again with another source to fill any missing entries.
+
 NETTools reads the equipped RED cyberdeck and its installed upgrades. It recognizes compendium source IDs and also checks item names. Unequipped decks and loose hardware grant no bonuses. GMs can disable individual rules, edit descriptions, and adjust the listed numeric values. RED and the table handle installation restrictions.
 
 - **Jack In** offers optional bonuses in a private chat card. Microtech Scout grants a free Pathfinder roll, Microtech Warrior can rez Armor for free, and Kestrel 2 can rez up to two installed Speedy Gonzalvez copies for free. Choose the bonus before acting or moving. Hummingbird adds one NET Action per turn by default.
