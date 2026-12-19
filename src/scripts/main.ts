@@ -28,6 +28,7 @@ import {spectatorSight} from "./run-party.js";
 import { MODULE_ID } from "./run-channel.js";
 import { registerBlackICE } from "./black-ice.js";
 import { ensureBundledNetActors } from "./bundled-net-actors.js";
+import {blackIceActorSource} from "./native-net.js";
 
 declare global {
   interface SettingConfig {
@@ -86,12 +87,17 @@ Hooks.once("init", () => {
         const body=game.scenes?.find(s=>s.uuid===linksFor(scene)?.meatspaceSceneUuid)?.tokens.find(t=>t.uuid===run.bodyUuid);
         return actor.uuid===body?.actor?.uuid || actor.uuid===avatar?.actor?.uuid;
       });
-    if (!match) return false;
+    const program=control.dataset.programId;
+    const execution=control.dataset.executionType;
+    if (!match) {
+      const item=program && actor.items.get(program);
+      if (execution!=="rez" || !item || !blackIceActorSource(item)) return false;
+      ui.notifications?.warn("Jack In before spawning "+item.name+" from the NET Tools compendium.");
+      return true;
+    }
     const {scene,run}=match;
     const task=async()=>{
       if (control.dataset.interfaceAbility==="backdoor") return runCommand(scene,"backdoor",undefined,undefined,event,run.id);
-      const program=control.dataset.programId;
-      const execution=control.dataset.executionType;
       if (execution==="rez" || execution==="derez")
         return runActivity(scene,{id:execution==="rez" ? "activate-program" : "deactivate-program",program},run.id);
       const targets=Array.from(game.user?.targets ?? []).filter(candidate=>candidate.document.parent?.id===scene.id);

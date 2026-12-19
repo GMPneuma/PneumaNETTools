@@ -1,7 +1,6 @@
 import {gearPanel} from "./deck-catalog.js";
 import {objectPanel} from "./architecture-catalog-ui.js";
 import {referencePanel} from "./reference-settings.js";
-import {promptBlackIcePrograms} from "./black-ice-programs.js";
 
 const titles={netActions:"NET Actions",programs:"Programs",objects:"NET Objects",decks:"Cyberdecks",hardware:"Hardware"};
 type Tab=keyof typeof titles;
@@ -19,7 +18,6 @@ class NetCatalog extends foundry.applications.api.ApplicationV2 {
   private shell=document.createElement("form");
   private body=document.createElement("div");
   private status=document.createElement("span");
-  private blackIcePrograms=document.createElement("button");
   private tabs=new Map<Tab,HTMLButtonElement>();
 
   constructor(){
@@ -48,15 +46,7 @@ class NetCatalog extends foundry.applications.api.ApplicationV2 {
     const save=document.createElement("button");
     save.type="submit";
     save.innerHTML='<i class="fas fa-floppy-disk" aria-hidden="true"></i>Save catalog';
-    this.blackIcePrograms.type="button";
-    this.blackIcePrograms.textContent="Create Black ICE Programs";
-    this.blackIcePrograms.onclick=async()=>{
-      this.blackIcePrograms.disabled=true;
-      try { await promptBlackIcePrograms(); }
-      catch (error) { ui.notifications?.error(String((error as Error).message ?? error)); }
-      finally { this.blackIcePrograms.disabled=false; }
-    };
-    footer.append(this.status,this.blackIcePrograms,cancel,save);
+    footer.append(this.status,cancel,save);
     this.shell.append(bar,this.body,footer);
     this.shell.onsubmit=event=>{event.preventDefault();void this.save();};
   }
@@ -74,7 +64,6 @@ class NetCatalog extends foundry.applications.api.ApplicationV2 {
       this.panels.set(key,panel);
     }
     this.active=key;
-    this.blackIcePrograms.hidden=key!=="programs";
     for (const [id,button] of this.tabs) button.setAttribute("aria-pressed",String(id===key));
     if (this.body.firstChild!==panel.element) this.body.replaceChildren(panel.element);
     this.changed();

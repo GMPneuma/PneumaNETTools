@@ -1,5 +1,5 @@
 import {gear,currentDeck} from "./deck-gear.js";
-import {installedPrograms,activeProgram,nativeProgramClass} from "./native-net.js";
+import {installedPrograms,activeProgram,nativeProgramClass,blackIceActorSource} from "./native-net.js";
 import {runnerBody,runnersFor} from "./run-party.js";
 import {physicalScene} from "./access.js";
 import type {IceAttackProfile} from "./ice-attack-profile.js";
@@ -19,7 +19,8 @@ export function deployedBy(token:TokenDocument){
   const item=installedPrograms(actor).find(i=>i.uuid===get(token,native+"programUUID") && activeProgram(i) &&
     nativeProgramClass(i)==="Black ICE" && get(i,native+"biTokenId")===token.id);
   if(!item)return;
-  return {actor,item,run,kind:item.name.toLowerCase().trim().replace(/\.+$/,"")};
+  const kind=blackIceActorSource(item)?.slice(4) ?? item.name.toLowerCase().trim().replace(/\.+$/,"");
+  return {actor,item,run,kind};
 }
 export function iceProfileForDeck(token:TokenDocument,base:IceAttackProfile):IceAttackProfile{
   const owner=deployedBy(token);

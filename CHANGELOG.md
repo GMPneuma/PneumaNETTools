@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Bundle a Black ICE Programs compendium with system icons. Programs from this pack read the assigned NET Catalog actor's starting stats when they spawn.
+
 ## 0.8.1 - 2026-12-19
 
 - Create installable Black ICE programs from existing world actors or an Actor compendium. The resulting world compendium uses the Cyberpunk RED system icons.

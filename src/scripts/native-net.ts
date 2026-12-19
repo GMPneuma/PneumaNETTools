@@ -76,6 +76,11 @@ export function nativeProgramClass(program:Item):"Booster"|"Defender"|"Attacker"
   }
 }
 
+export function blackIceActorSource(program:Item) {
+  const id=get(program,"flags.pneuma-nettools.blackIceActorSource");
+  return typeof id==="string" && id.startsWith("ice-") ? id : undefined;
+}
+
 const defenderSources={armor:"yommG7jwlXzoyf8Z",flak:"PDYabXG1H9XbpAWS",shield:"XIIBLQw8yb3DSnHv"};
 
 function isDefender(item:Item,kind:keyof typeof defenderSources) {
@@ -117,10 +122,15 @@ async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
   const normalize=(name:string)=>name.trim().toLowerCase().replace(/\.+$/,"");
   const name=normalize(program.name);
   const entries=objectCatalog();
-  const entry=entries.find(row=>row.id==="ice-"+name) ??
-    entries.find(row=>isIceEntry(row) && normalize(row.label)===name);
+  const actorSource=blackIceActorSource(program);
+  const entry=entries.find(row=>row.id===(actorSource ?? "ice-"+name)) ??
+    (!actorSource ? entries.find(row=>isIceEntry(row) && normalize(row.label)===name) : undefined);
   const template=(entry && catalogActor(entry)) ??
-    game.actors?.find(actor=>String(actor.type)==="blackIce" && normalize(actor.name)===name);
+    (!actorSource ? game.actors?.find(actor=>String(actor.type)==="blackIce" && normalize(actor.name)===name) : undefined);
+  if (actorSource && !template)
+    throw Error("Assign a Black ICE actor for "+program.name+" in NET Catalog → NET Objects.");
+  const liveStats=actorSource && template
+    ? (await import("./black-ice-programs.js")).readIceActorStats(template,actorSource) : undefined;
   const system=game.system?.id ?? "cyberpunk-red-core";
   const flag="flags."+system;
   const {x,y,elevation}=avatar._source;
@@ -134,14 +144,15 @@ async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
   let token:TokenDocument|undefined;
   try {
     if (template) {
-      const stats=Object.fromEntries(["per","spd","atk","def","rez"].map(key=>[key,get(program,"system."+key)])
+      const stats=liveStats?.stats ?? Object.fromEntries(["per","spd","atk","def","rez"].map(key=>[key,get(program,"system."+key)])
         .filter(([,value])=>value!==undefined));
       [token]=await scene.createEmbeddedDocuments("Token",[{
         ...placement,name:program.name,actorId:template.id,actorLink:false,width:1,height:1,hidden:false,
         disposition:avatar.disposition,sight:{enabled:false},
-        texture:{src:playerIceArtwork(program.name,template.id) || template.prototypeToken.texture.src || template.img},
+        texture:{src:playerIceArtwork(actorSource?.slice(4) ?? program.name,template.id) || template.prototypeToken.texture.src || template.img},
         flags:{[system]:{netrunnerTokenId:avatar.id,sourceCyberdeckId:deck.id,programUUID:program.uuid,sceneId:scene.id}},
-        delta:{system:{stats,class:get(program,"system.blackIceType"),notes:get(program,"system.description.value")}},
+        delta:{system:{stats,class:liveStats?.subtype ?? get(program,"system.blackIceType"),
+          notes:liveStats ? get(template,"system.notes") : get(program,"system.description.value")}},
       }]);
     } else {
       // RED can provision a world actor for a custom program without a catalog actor.
@@ -156,7 +167,11 @@ async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
       }
     }
     if (!token?.id || !token.actor) throw Error("Could not spawn "+program.name+" on this NET floor.");
-    await program.update({"system.isRezzed":true,[flag+".biTokenId"]:token.id,[flag+".sceneId"]:scene.id} as Record<string,unknown>);
+    const programStats=liveStats ? {
+      ...Object.fromEntries(Object.entries(liveStats.stats).map(([key,value])=>["system."+key,value])),
+      "system.blackIceType":liveStats.subtype,"system.damage":liveStats.damage,
+    } : {};
+    await program.update({...programStats,"system.isRezzed":true,[flag+".biTokenId"]:token.id,[flag+".sceneId"]:scene.id} as Record<string,unknown>);
     if (!activeProgram(program) || get(program,flag+".biTokenId")!==token.id)
       throw Error("Could not link "+program.name+" to its spawned token.");
   } catch (error) {
