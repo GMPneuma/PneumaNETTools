@@ -1415,6 +1415,8 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     });
     const tab=name=>page.locator(".pnt-catalog-tabs").getByRole("button",{name,exact:true}).click();
     const save=()=>page.getByRole("button",{name:"Save catalog"}).click();
+    await page.getByRole("button",{name:"Save catalog"}).evaluate(button=>
+      button.addEventListener("click",event=>event.preventDefault()));
     const pairs=[
       [page.getByRole("navigation",{name:"Catalog objects"}), page.getByRole("region",{name:"Selected object"})],
       [page.getByRole("navigation",{name:"Programs",exact:true}), page.getByRole("region",{name:"Program details",exact:true})],

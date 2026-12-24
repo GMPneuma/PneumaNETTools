@@ -45,6 +45,7 @@ class NetCatalog extends foundry.applications.api.ApplicationV2 {
     cancel.onclick=()=>void this.close();
     const save=document.createElement("button");
     save.type="submit";
+    save.onclick=event=>{event.preventDefault();void this.save();};
     save.innerHTML='<i class="fas fa-floppy-disk" aria-hidden="true"></i>Save catalog';
     footer.append(this.status,cancel,save);
     this.shell.append(bar,this.body,footer);

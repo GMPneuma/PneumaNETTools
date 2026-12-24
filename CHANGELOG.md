@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 - 2026-12-24
+
+- Fix Save in the NET catalog and Access Point Type Manager. Keep the latest field edits when saving and refresh access point templates.
+
 ## 0.9.0 - 2026-12-24
 
 - Add eight programs to the Progmas Programs compendium. Superballs, Shadow, Portal, Reflector, Multishot, Murphy, Possessor and Swarm support their NET actions and effects.

@@ -13,6 +13,7 @@ export class APTypeManager extends SceneWindow {
   static override DEFAULT_OPTIONS: typeof foundry.applications.api.ApplicationV2.DEFAULT_OPTIONS = {classes: ["pneuma-scanner", "pneuma-type-manager"], window: {title: "Manage Access Point Types", resizable: true}, position: {width: 760, height: "auto"}};
   static override PARTS = {body: {template: `modules/${MODULE_ID}/templates/type-manager.hbs`}};
   protected override closeAfterSave = true;
+  protected override captureRows = true;
   override getData() {
     if (!game.user!.isGM) throw new Error("Only a GM can manage access point types.");
     return { types: this.types };
@@ -47,12 +48,10 @@ export class APTypeManager extends SceneWindow {
   }
   protected override async saveForm() {
     if (!game.user!.isGM) throw new Error("Only a GM can manage access point types.");
-    try {
-      this.capture(this.element);
-      const entries = validateTypes(this.types);
-      await saveSetting("apTypes",{entries},this.revision);
-      this.revision=JSON.stringify({entries});
-      await ensureTemplates();
-    } catch (error) { ui.notifications?.error((error instanceof Error ? error.message : String(error))); throw error; }
+    this.capture(this.element);
+    const entries = validateTypes(this.types);
+    await saveSetting("apTypes",{entries},this.revision);
+    this.revision=JSON.stringify({entries});
+    await ensureTemplates();
   }
 }

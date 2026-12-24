@@ -30,7 +30,16 @@ try {
   window.foundry={utils:{randomID:()=> 'new'}};
   window.FilePicker=class{constructor(options){this.options=options}async render(){this.options.callback('modules/pneuma-nettools/assets/turret.svg')}};
   const {APTypeManager}=await import('/modules/pneuma-nettools/scripts/netarch/type-manager.js');
-  window.manager=new APTypeManager();manager.bindContent(document.querySelector('form'));
+  game.user.id='gm';game.users={};
+  game.settings.set=async(_module,key,value)=>{window.typeWrites.push({key,value});game.settings.get=()=>value;};
+  window.typeWrites=[];
+  window.manager=new APTypeManager();
+  manager.element=document.querySelector('.pneuma-type-manager');
+  manager.close=async()=>{window.typeClosed=true;};
+  const form=document.querySelector('form');
+  form.dataset.applicationPart='body';
+  await manager._onRender({},{});
+  form.addEventListener('click',event=>{if(event.target.closest('button[type=submit]'))event.preventDefault();});
  },types);
  assert.equal(await page.locator('.ap-type-preview').count(),6);
  const layout=await page.evaluate(()=>{
@@ -48,6 +57,10 @@ try {
  await page.evaluate(()=>manager.capture(document.querySelector('form')));
  assert.match(await page.evaluate(()=>manager.types[1].img),/turret.svg$/);
  await row.locator('[data-field=img]').fill('modules/pneuma-nettools/assets/camera.svg');
+ await row.locator('[data-field=label]').fill('Security camera');
+ await page.getByRole('button',{name:'Save Types'}).click();
+ assert.deepEqual(await page.evaluate(()=>[typeWrites.length,typeWrites[0]?.key,typeWrites[0]?.value.entries[1].label,window.typeClosed]),
+   [1,'apTypes','Security camera',true]);
 
  const editor=Handlebars.compile(await readFile('dist/templates/ap-editor.hbs','utf8'))({name:'Camera',color:'#445566',noNet:true,
    nets:[{uuid:'Item.net',label:'Test Net'},{uuid:'Item.legacy',label:'Legacy Net'}]});
