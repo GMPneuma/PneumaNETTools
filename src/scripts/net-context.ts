@@ -1,17 +1,19 @@
 import {gear} from "./deck-gear.js";
-import { activeProgram, nativeProgramClass } from "./native-net.js";
+import { activeProgram, blackIceActorSource, nativeProgramClass } from "./native-net.js";
 import { deployedBy } from "./deck-ice.js";
 import { canSeeAccessPoint } from "./access.js";
 import { accessPointInterface, confirmEndRunner, runnerInterface, type InterfaceAction } from "./interface.js";
 import { catalogEntryForToken, objectCatalog } from "./architecture-catalog.js";
-import { activityActionCost, adjacentRooms, avatarRoom, installedPrograms, mapFor, programProfile, rootObject, tokenObject, tokenRoom } from "./net-session.js";
-import { demonAction, demonStatus, grantNetActions, jackOutReason, linksFor, programActivationBlock, remainingActions, runActivity, runCommand, runFor } from "./run.js";
+import { activityActionCost, adjacentRooms, avatarRoom, installedPrograms, isBolt, mapFor, programProfile, rootObject, tokenObject, tokenRoom } from "./net-session.js";
+import { demonAction, demonStatus, grantNetActions, jackOutReason, linksFor, programActivationBlock, remainingActions, runActivity, runCommand, runFor, turnKey } from "./run.js";
 import { nodeTurn, runnersFor, isResidentToken, runnerBody } from "./run-party.js";
 import { netDefinitions } from "./reference-settings.js";
 import { passwordInfo } from "./obstacle.js";
 import { stealthPath } from "./net-stealth.js";
 import {netArtworkFilter,netTokenVisibility} from "./net-view.js";
 import { changesSeatFields } from "./netarch/changed-fields.js";
+import { netRestricted } from "./net-effects.js";
+import {activePossessions,borrowedPrograms,netRunnerActor,programPossessed,swarmLocked} from "./progmas.js";
 
 declare module "fvtt-types/configuration" {
   namespace Hooks {
@@ -54,6 +56,37 @@ async function chooseProgramTarget(name:string, programs:Item[]) {
     buttons:[{action:"cancel",label:"Cancel"},{action:"attack",label:"Attack",default:true,callback:()=>select.value}],
   });
   return programs.find(item=>item.id===result)?.id;
+}
+
+async function choosePortalAccess(scene:Scene,own:string) {
+  const fields=document.createElement("fieldset");
+  const avatars=new Set(runnersFor(scene).map(run=>run.avatarId));
+  for (const token of scene.tokens) {
+    if (!token.id || token.id===own || token.hidden || !avatars.has(token.id) && !deployedBy(token)) continue;
+    if (token.object && !token.object.isVisible) continue;
+    const label=document.createElement("label");
+    const input=document.createElement("input");
+    input.type="checkbox";input.value=token.id;
+    label.append(input,token.name);
+    fields.append(label);
+  }
+  if (!fields.childElementCount) return [];
+  return foundry.applications.api.DialogV2.wait({
+    window:{title:"Portal access"},content:fields,rejectClose:false,
+    buttons:[{action:"cancel",label:"Cancel"},{action:"grant",label:"Open Portal",default:true,
+      callback:()=>Array.from(fields.querySelectorAll<HTMLInputElement>("input:checked"),input=>input.value)}],
+  });
+}
+
+async function chooseDisguise() {
+  const options=document.createElement("select");
+  for (const entry of objectCatalog(false).filter(entry=>entry.id.startsWith("ice-") && entry.id!=="ice-typhoid-mary"))
+    options.add(new Option(entry.label,entry.id));
+  const chosen=await foundry.applications.api.DialogV2.wait({
+    window:{title:"Choose Typhoid Mary's disguise"},content:options,rejectClose:false,
+    buttons:[{action:"cancel",label:"Cancel"},{action:"spawn",label:"Spawn",default:true,callback:()=>options.value}],
+  });
+  return typeof chosen==="string" && chosen.startsWith("ice-") ? chosen : undefined;
 }
 
 function isNetTarget(doc:TokenDocument) {
@@ -415,6 +448,12 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
 
   const physical=game.scenes?.find(candidate=>candidate.uuid===linksFor(scene)?.meatspaceSceneUuid);
   const room=avatarRoom(scene,run);
+  const runner=runnerBody(scene,run,physical)?.actor;
+  const combat=run.combatId ? game.combats?.get(run.combatId) : undefined;
+  const turn=nodeTurn(turnKey(combat));
+  const bolts=run.session?.multishot?.turn===turn ? run.session.multishot.remaining : 0;
+  const randomize=runner && netRestricted(runner,"randomizeProgram");
+  const scrambled=randomize && run.session?.scrambled?.turn===turn ? run.session.scrambled.programId : undefined;
   const budget=remainingActions(scene,run.id);
   const root=rootObject(token);
   const objectMarker=tokenObject(token);
@@ -428,15 +467,21 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
   const defs=netDefinitions("netActions");
   let programs:ReturnType<typeof netDefinitions>|undefined;
   const add=(id:string,icon:string,target?:string, program?:Item,label?:string,reason?:string,
-    options?:Pick<MenuAction,"iceTarget"|"category"> & {targetProgram?:string; chooseFrom?:Item[]})=>{
+    options?:Pick<MenuAction,"iceTarget"|"category"> & {targetProgram?:string; chooseFrom?:Item[];sourceAvatar?:string;portal?:boolean;mary?:boolean})=>{
     const definition=defs.find(entry=>entry.id===id);
     if (!definition?.mechanics) return;
-    const cost=id==="virus" ? 1 : id==="activate-program" ? activityActionCost(id,program,programs) : definition.mechanics.actionCost;
-    const {targetProgram,chooseFrom,...menuOptions}=options ?? {};
+    const cost=id==="virus" ? 1 : id==="activate-program" ?
+      (program && (scrambled===program.id || bolts && isBolt(program)) ? 0 : activityActionCost(id,program,programs)) : definition.mechanics.actionCost;
+    const {targetProgram,chooseFrom,sourceAvatar,portal,mary,...menuOptions}=options ?? {};
     actions.push({label:label ?? definition.name,icon,action:async()=>{
       const selected=chooseFrom ? await chooseProgramTarget(program!.name,chooseFrom) : targetProgram;
       if (chooseFrom && !selected) return;
-      await runActivity(scene,{id,target,program:program?.id ?? undefined,...(selected ? {targetProgram:selected} : {})},run.id);
+      const allowed=portal ? await choosePortalAccess(scene,run.avatarId) : undefined;
+      if (portal && !Array.isArray(allowed)) return;
+      const disguise=mary ? await chooseDisguise() : undefined;
+      if (mary && !disguise) return;
+      await runActivity(scene,{id,target,program:program?.id ?? undefined,...(selected ? {targetProgram:selected} : {}),
+        ...(sourceAvatar ? {sourceAvatar} : {}),...(Array.isArray(allowed) ? {allowed} : {}),...(disguise ? {disguise} : {})},run.id);
     },
       disabled:cost!==undefined && budget<cost,reason,
       category:!target && (id==="activate-program" || id==="deactivate-program") ? "programs" : "net",...menuOptions});
@@ -470,14 +515,17 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
     }
     if (avatar || defender) add("zap","fa-bolt",target);
     if (blackIce && get(token,"iceEngagement.runId")===run.id && !get(token,"iceEngagement.targetIceId"))
-      add("slide","fa-person-running",target);
+      add("slide","fa-person-running",target,undefined,undefined,
+        runner && netRestricted(runner,"restrictSlide") ? "An active NET effect blocks Slide this turn." : undefined);
   }
   if (tag==="password" && !mapFor(scene) && passwordInfo(scene) && !run.opened) {
     actions.push({label:"Backdoor",icon:"fa-lock-open",disabled:budget<=0,action:()=>runCommand(scene,"backdoor",undefined,undefined,undefined,run.id)});
   }
   if (self) {
+    if (bolts) actions.push({label:"Finish Multishot",icon:"fa-check",category:"programs",action:()=>runActivity(scene,{id:"finish-multishot"},run.id)});
+    if (randomize && !scrambled) actions.push({label:"Activate random program",icon:"fa-shuffle",category:"programs",
+      disabled:budget<1,action:()=>runActivity(scene,{id:"scramble"},run.id)});
     add("pathfinder","fa-map");
-    const runner=runnerBody(scene,run,physical)?.actor;
     add("cloak","fa-user-secret",undefined,undefined,undefined,run.session?.used?.swiftyClean && gear(runner,"swifty") ? "Already used Swifty Clean this run." : undefined);
     if (room) for (const floor of adjacentRooms(scene,room)) {
       actions.push({label:floor.depth==null ? "Move to floor" : "Move to Floor "+floor.depth+(floor.branch?.toUpperCase() ?? ""),
@@ -485,44 +533,73 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
     }
   }
   if (self || onSameFloor || deployedIce.length) {
-    const actor=runnerBody(scene,run,physical)?.actor;
     programs=netDefinitions("programs");
-    for (const item of installedPrograms(actor)) {
+    const borrowed=borrowedPrograms(scene,run,turnKey(combat));
+    const captures=activePossessions(scene,run).filter(link=>link.controller===run.id);
+    const redirected=captures.flatMap(link=>{
+      const owner=runnersFor(scene).find(member=>member.id===link.victim);
+      const item=owner && installedPrograms(netRunnerActor(scene,owner)).find(item=>item.id===link.program && activeProgram(item));
+      if (owner && item && !link.recipient && (onSameFloor && avatar || self) && nativeProgramClass(item)!=="Attacker") {
+        if (nativeProgramClass(item)!=="Black ICE" || !self)
+          actions.push({label:"Redirect "+item.name,icon:"fa-repeat",category:"net",
+            action:()=>runActivity(scene,{id:"redirect-possession",sourceAvatar:owner.avatarId,program:item.id!,target},run.id)});
+      }
+      return owner && item && nativeProgramClass(item)==="Attacker" ? [{item,sourceAvatar:owner.avatarId,possessed:true}] : [];
+    });
+    const available=[...installedPrograms(runner).map(item=>({item,sourceAvatar:undefined,possessed:false})),
+      ...borrowed.map(row=>({item:row.item,sourceAvatar:row.owner.avatarId,possessed:false})),...redirected];
+    for (const {item,sourceAvatar,possessed} of available) {
       const profile=programProfile(item,programs);
       const native=nativeProgramClass(item);
       const programClass=native ?? profile?.programClass;
       if ((!profile?.mechanics && !native) || !item.id) continue;
-      if (activeProgram(item,run.session?.programs)) {
+      if (bolts && !isBolt(item)) continue;
+      const iceRestriction=native==="Black ICE" && runner && netRestricted(runner,"restrictIcePrograms")
+        ? "An active NET effect blocks Black ICE program changes this turn." : undefined;
+      const locked=!sourceAvatar && (swarmLocked(run,item,combat) || !!programPossessed(scene,run,item));
+      if (!possessed && activeProgram(item,sourceAvatar ? undefined : run.session?.programs)) {
         if(native==="Black ICE" && avatar && !self && target && onSameFloor){
           const id=foundry.utils.getProperty(item,"flags."+(game.system?.id??"cyberpunk-red-core")+".biTokenId");
           const deployed=typeof id==="string" && scene.tokens.get(id);
           if(deployed && !get(deployed,"iceEngagement") && tokenRoom(scene,deployed)?.id===room?.id)
             actions.push({label:"Direct "+item.name,icon:"fa-bolt",category:"net",action:()=>runActivity(scene,{id:"direct-ice",target,program:item.id!},run.id)});
         }
-        if (self) add("deactivate-program","fa-eject",undefined,item,"Derez "+item.name);
+        if (self) add("deactivate-program","fa-eject",undefined,item,"Derez "+item.name,
+          locked ? "An enemy program controls this copy." : iceRestriction,{sourceAvatar});
         continue;
       }
       const limit=profile?.mechanics?.usesPerRun;
-      const reason=limit!==undefined && (run.session?.used[item.id] ?? 0)>=limit
+      const reason=iceRestriction ?? (limit!==undefined && (run.session?.used[item.id] ?? 0)>=limit
         ? (limit===1 ? "Already rezzed this run." : "This program has reached its use limit for the run.")
-        : programActivationBlock(scene,run,item.id);
+        : programActivationBlock(scene,run,(sourceAvatar ? sourceAvatar+"/" : "")+item.id));
+      if (randomize && scrambled!==item.id || locked) continue;
+      const mary=native==="Black ICE" && (blackIceActorSource(item)==="ice-typhoid-mary" || item.name.trim().toLowerCase()==="typhoid mary");
+      if (profile?.id==="portal") {
+        if (target && onSameFloor && objectKind==="password")
+          add("activate-program","fa-door-open",target,item,"Open Portal",reason,{portal:true,sourceAvatar});
+        continue;
+      }
+      if (profile?.id==="multishot" && self) {
+        add("activate-program","fa-code-branch",undefined,item,"Multishot",reason,{sourceAvatar});
+        continue;
+      }
       if (programClass==="Attacker" && target) {
         const antiProgram=foundry.utils.getProperty(item,"system.class")==="antiprogramattacker";
         const valid=profile?.mechanics?.targets ?? (antiProgram ? ["program","ice"] : ["netrunner"]);
         const label=antiProgram ? item.name : "Attack with "+item.name;
         if (onSameFloor && (defender ? valid.includes("ice") : avatar && valid.includes("netrunner")))
-          add("activate-program","fa-bolt",target,item,label,reason);
+          add("activate-program","fa-bolt",target,item,label,reason,{sourceAvatar});
         if (valid.includes("program") && targetPrograms.length) {
-          add("activate-program","fa-bolt",target,item,item.name,reason,{chooseFrom:targetPrograms});
+          add("activate-program","fa-bolt",target,item,item.name,reason,{chooseFrom:targetPrograms,sourceAvatar});
           for (const enemy of targetPrograms)
-            add("activate-program","fa-bolt",target,item,item.name+" - "+enemy.name,reason,{targetProgram:enemy.id!});
+            add("activate-program","fa-bolt",target,item,item.name+" - "+enemy.name,reason,{targetProgram:enemy.id!,sourceAvatar});
         }
         if (valid.includes("ice")) for (const ice of deployedIce)
-          add("activate-program","fa-bolt",ice.id!,item,label,reason,{iceTarget:ice});
+          add("activate-program","fa-bolt",ice.id!,item,label,reason,{iceTarget:ice,sourceAvatar});
       } else if (self && programClass!=="Attacker") {
         const spawn=programClass==="Black ICE";
         add("activate-program","pnt-rez-glyph",undefined,item,spawn ? "Spawn "+item.name+" (Lying in Wait)" : "Rez "+item.name,
-          reason,spawn ? {category:"net"} : undefined);
+          reason,{sourceAvatar,mary,...(spawn ? {category:"net"} : {})});
       }
     }
   }

@@ -309,8 +309,9 @@ test("Warrior activates Armor free once, Swifty Clean keeps the best Cloak and c
   }]});
   const deck=f.actor.getEquippedCyberdeck();
   const armor={id:"armor",name:"Armor",system:{class:"defender",isRezzed:false},update:documentUpdate};
+  const superballs=["balls1","balls2"].map(id=>({id,name:"Superballs",system:{class:"booster",isRezzed:false},update:documentUpdate}));
   deck.name="Microtech Warrior";
-  deck.getInstalledItems=type=>type==="program"?[armor]:type==="itemUpgrade"?[{id:"swifty",name:"Swifty Clean"}]:[];
+  deck.getInstalledItems=type=>type==="program"?[armor,...superballs]:type==="itemUpgrade"?[{id:"swifty",name:"Swifty Clean"}]:[];
   const totals=[15,7];
   deck.createRoll=()=>({async roll(){this.resultTotal=totals.shift();}});
   game.settings={get:(_module,key)=>key==="netActions"?[{name:"Cloak",description:"Cloak"}]:
@@ -329,6 +330,15 @@ test("Warrior activates Armor free once, Swifty Clean keeps the best Cloak and c
   assert.equal(armor.system.isRezzed,true);
   assert.equal(f.remaining,2);
   await assert.rejects(bonus(),/expired/);
+  const superballsCard=game.messages.contents.find(m=>m.flags?.["pneuma-nettools"]?.entryBonus?.programs);
+  const activateCopy=program=>f.call(f.runner,"sendCommand",{action:"entryBonus",sceneId:f.net.id,runId:f.run.id,
+    messageId:superballsCard.id,levels:1,activity:{id:"activate-program",program},turnKey:"",bodyUuid:null,accessPointUuid:null,total:null});
+  await assert.rejects(activateCopy("armor"),/unavailable/);
+  await activateCopy("balls2");
+  assert.equal(superballs[0].system.isRezzed,false);
+  assert.equal(superballs[1].system.isRezzed,true);
+  assert.equal(f.run.session.used.balls2,1);
+  assert.equal(f.remaining,2);
   const cloak=()=>f.call(f.runner,"runActivity",f.net,{id:"cloak"});
   await assert.rejects(f.call(f.gm,"runActivity",f.net,{id:"cloak"}),/Only the connected runner/);
   await assert.rejects(f.call(f.solo,"runActivity",f.net,{id:"cloak"},f.run.id),/Only the connected runner/);
@@ -923,6 +933,9 @@ test("Pathfinder scouts past a beaten DV without releasing Password movement gat
   const act=(id,target)=>f.call(f.runner,"runActivity",f.net,{id,target});
   const reveal=(user,levels)=>f.call(user,"sendCommand",{action:"revealPathfinder",sceneId:f.net.id,runId:f.run.id,
     messageId:game.messages.contents.at(-1).id,levels,turnKey:"",bodyUuid:null,accessPointUuid:null,total:null});
+  const shade={id:"shade",parent:f.net,name:"Shade",actor:{type:"blackIce",system:{stats:{rez:{value:15}}}},
+    _source:{x:300,y:100,elevation:0},getCenterPoint:tokenCenter};
+  f.net.tokens.set(shade.id,shade);
   await act("pathfinder");
   assert.deepEqual(journal.ownership,{});
   assert.deepEqual(page.ownership,{});
@@ -932,9 +945,10 @@ test("Pathfinder scouts past a beaten DV without releasing Password movement gat
   await reveal(f.gm);
   await assert.rejects(reveal(f.gm,2),/no longer pending/);
   assert.deepEqual(f.run.session.scoutedFloors,["2"]);
+  assert.equal(f.run.session.detectedShades,undefined);
   assert.deepEqual(flag(f.net,"flags.pneuma-nettools.run.revealedFloors"),["1","2"]);
   assert.deepEqual(flag(f.net,"flags.pneuma-nettools.run.enteredFloors"),["1"]);
-  total=6;
+  total=14;
   await act("pathfinder");
   assert.equal(page.ownership[f.runner.id],2);
   assert.equal(f.run.session.discoveryPageUuid,page.uuid);
@@ -952,6 +966,8 @@ test("Pathfinder scouts past a beaten DV without releasing Password movement gat
   await assert.rejects(as(f.gm,pending.dismiss),/missing card/);
   await assert.rejects(reveal(f.gm,-1),/whole number/);
   await reveal(f.gm,2);
+  assert.deepEqual(f.run.session.detectedShades,[shade.id]);
+  f.net.tokens.delete(shade.id);
   assert.equal(f.run.session.discoveryPageUuid,page.uuid);
   assert.deepEqual(f.run.session.scoutedFloors,["2","3"]);
   assert.deepEqual(flag(f.net,"flags.pneuma-nettools.run.revealedFloors"),["1","2","3"]);
@@ -1133,11 +1149,18 @@ test("lying-in-wait ICE rolls Speed once, joins first, pursues and rolls one att
   assert.equal(f.combat.combatant,f.row,"applied damage and effects end the ICE turn");
   f.actor.getEquippedCyberdeck().createRoll=()=>null;
   game.settings={get:(_module,key)=>key==="netActions" ? [{name:"Slide",description:"Slide"}] : undefined};
-  const slideDice=[7,2];
+  const slideDice=[2,9,7,2];
   globalThis.Roll=class {async evaluate(){return {total:slideDice.shift()};}};
-  await f.call(f.runner,"runActivity",f.net,{id:"slide",target:ice.id});
+  const slide=()=>f.call(f.runner,"runActivity",f.net,{id:"slide",target:ice.id});
+  await slide();
+  await assert.rejects(slide(),/use limit for this turn/);
+  const superballs={id:"superballs",name:"Superballs",system:{class:"booster",isRezzed:true,rez:{value:4}},update:documentUpdate};
+  f.actor.getEquippedCyberdeck().getInstalledItems=()=>[superballs];
+  await slide();
+  assert.equal(superballs.system.isRezzed,false);
   assert.deepEqual(slideDice,[],"Slide automatically rolls the pursuing ICE's PER");
-  assert.match(cards[2].content,/Escaped/);
+  assert.match(cards[3].content,/Escaped/);
+  assert.match(cards[3].content,/Superballs allowed an extra Slide/);
   globalThis.Roll=class {async evaluate(){return {total:2};}};
   const lastPosition=ice.x;
   await f.call(f.runner,"runActivity",f.net,{id:"move",target:"2"});
@@ -1245,6 +1268,238 @@ for (const target of ["personnel","program"]) test("custom "+target+" ICE applie
     assert.deepEqual(rolls,["5"]);
     assert.equal(defender.system.rez.value,0);
   }
+});
+
+test("Portal lets one runner cross a closed Password and traps them if it derezzes",async t=>{
+  const f=await fixture(t);
+  const {netMoveBlock,trappedByPortal}=await import("../dist/scripts/net-session.js");
+  const ns="flags.pneuma-nettools.";
+  const entry={id:"entry",parentId:null,x:100,y:100,bounds:[0,0,300,300]};
+  const beyond={id:"beyond",parentId:"entry",x:400,y:100,bounds:[300,0,600,300]};
+  write(f.net,ns+"runMap",{entryId:entry.id,rooms:[entry,beyond]});
+  f.net.tiles.clear();
+  const portal={id:"portal",name:"Portal",system:{class:"booster",isRezzed:true}};
+  f.actor.getEquippedCyberdeck().getInstalledItems=()=>[portal];
+  await f.command(f.runner,"join",f.body,f.ap);
+  const run=f.run;
+  const avatar=f.net.tokens.get(run.avatarId);
+  const password={id:"password",x:100,y:100,width:100,height:100,flags:{"pneuma-nettools":{generated:{kind:"password",floorId:entry.id}}}};
+  f.net.tiles.set(password.id,password);
+  run.session={...run.session,unlocked:[],portals:[{floor:entry.id,obstruction:password.id,owner:run.id,program:portal.id,allowed:[avatar.id]}]};
+  assert.equal(netMoveBlock(f.net,run,f.actor,entry,beyond),undefined);
+  assert.match(netMoveBlock(f.net,{...run,avatarId:"other"},f.actor,entry,beyond),/Backdoor/);
+  avatar.x=400;
+  assert.equal(trappedByPortal(f.net,run),false);
+  portal.system.isRezzed=false;
+  assert.equal(trappedByPortal(f.net,run),true);
+  assert.match(netMoveBlock(f.net,run,f.actor,beyond,entry),/Portal closed/);
+  run.session.unlocked.push(password.id);
+  assert.equal(trappedByPortal(f.net,run),false);
+});
+
+test("Reflector absorbs REZ damage and only applies backlash outside Jack Out",async t=>{
+  const f=await fixture(t);
+  const {activeReflector,changeProgram,nativeRezDamage}=await import("../dist/scripts/native-net.js");
+  const reflector={id:"reflector",name:"Reflector",system:{class:"defender",isRezzed:true,rez:{value:4}},update:documentUpdate};
+  const deck=f.actor.getEquippedCyberdeck();
+  deck.getInstalledItems=()=>[reflector];
+  deck.reduceRezProgram=async(item,damage)=>item.update({"system.rez.value":Math.max(0,item.system.rez.value-damage),"system.isRezzed":false});
+  f.actor.system.derivedStats={hp:{value:30}};
+  f.actor.update=documentUpdate;
+  globalThis.Roll=class {async evaluate(){return {total:7};}};
+  globalThis.ChatMessage={getSpeaker:()=>({}),async create(){}};
+  assert.equal(activeReflector(f.actor),reflector);
+  await as(f.gm,()=>nativeRezDamage(f.actor,reflector,11));
+  assert.equal(reflector.system.rez.value,0);
+  assert.equal(f.actor.system.derivedStats.hp.value,23,"the 7 HP came from backlash, with no excess Zap damage");
+  reflector.system.isRezzed=true;
+  await as(f.gm,()=>changeProgram(f.actor,reflector,false,undefined,{jackingOut:true}));
+  assert.equal(f.actor.system.derivedStats.hp.value,23);
+});
+
+test("Multishot spends once and reserves a free Bolt attack with its ATK modifier",async t=>{
+  const f=await fixture(t);
+  const ns="flags.pneuma-nettools.";
+  write(f.net,ns+"runMap",{entryId:"entry",rooms:[{id:"entry",parentId:null,x:100,y:100,bounds:[0,0,500,500]}]});
+  const programs=["Multishot","Hellbolt","Vrizzbolt"].map((name,index)=>({id:"prog"+index,name,system:{class:"antipersonnelattacker",atk:3,isRezzed:false}}));
+  f.actor.getEquippedCyberdeck().getInstalledItems=()=>programs;
+  const role={id:"target-role",type:"role",system:{rank:4}};
+  const target={id:"target",name:"Target",x:200,y:100,hidden:false,getCenterPoint:tokenCenter,
+    actor:{uuid:"Actor.target",name:"Target",type:"mook",items:new Collection([role]),system:{roleInfo:{activeNetRole:role.id}}}};
+  Object.defineProperty(target,"_source",{get(){return this;}});
+  f.net.tokens.set(target.id,target);
+  game.settings={get:()=>undefined};
+  game.messages=new Collection();
+  globalThis.Roll=class {async evaluate(){return {total:5};}};
+  globalThis.document={createElement:()=>({textContent:"",outerHTML:"<p></p>",append(){},setAttribute(){}})};
+  globalThis.ChatMessage={getSpeaker:()=>({}),create:async data=>{
+    const card={...data,id:"multishot-"+game.messages.size,author:f.gm,update:documentUpdate};
+    game.messages.set(card.id,card);return card;
+  }};
+  await f.command(f.runner,"join",f.body,f.ap);
+  const activate=(program,target)=>f.call(f.runner,"runActivity",f.net,{id:"activate-program",program,target});
+  assert.equal(f.remaining,2);
+  await activate(programs[0].id);
+  assert.equal(f.remaining,1);
+  assert.equal(f.run.session.multishot.remaining,2);
+  await activate(programs[1].id,target.id);
+  assert.equal(f.remaining,1);
+  assert.equal(f.run.session.multishot.remaining,1);
+  assert.equal(f.run.session.exchange.attackModifier,-2);
+  assert.equal(f.run.session.exchange.attack,7);
+});
+
+test("Murphy and Gremlin's randomized activation pays once and derezzes a running selection",async t=>{
+  const f=await fixture(t);
+  const scope="flags.pneuma-nettools.";
+  write(f.net,scope+"runMap",{entryId:"entry",rooms:[{id:"entry",parentId:null,x:100,y:100,bounds:[0,0,500,500]}]});
+  const balls={id:"balls",name:"Superballs",system:{class:"booster",isRezzed:false},update:documentUpdate};
+  f.actor.getEquippedCyberdeck().getInstalledItems=()=>[balls];
+  f.combat.turns=[...f.combat.combatants];
+  f.actor.effects=[{flags:{"pneuma-nettools":{netEffect:{
+    untilTurn:{combatId:f.combat.id,combatantId:f.row.id,round:1,turn:0},onTurn:{randomizeProgram:true,restrictSlide:true},
+  }}}}];
+  game.settings={get:()=>undefined};
+  globalThis.document={createElement:()=>({textContent:"",outerHTML:"<p></p>",append(){},setAttribute(){}})};
+  globalThis.ChatMessage={getSpeaker:()=>({}),async create(){}};
+  await f.command(f.runner,"join",f.body,f.ap);
+  const activate=()=>f.call(f.runner,"runActivity",f.net,{id:"activate-program",program:balls.id});
+  await activate();
+  assert.equal(f.remaining,1);
+  assert.equal(f.run.session.scrambled.programId,balls.id);
+  assert.equal(balls.system.isRezzed,false);
+  await activate();
+  assert.equal(f.remaining,1);
+  assert.equal(balls.system.isRezzed,true);
+  await activate();
+  assert.equal(f.remaining,0);
+  assert.equal(balls.system.isRezzed,false);
+});
+
+test("Swarm redirects an activated Booster until the victim's turn and Possessor can copy it on Jack Out",async t=>{
+  const f=await fixture(t);
+  const {activePossessions,borrowedPrograms,effectivePrograms,expireSwarm,settlePossessions,swarmLocked}=await import("../dist/scripts/progmas.js");
+  const getItemData=function(){return {name:this.name,img:this.img,system:structuredClone(this.system)};};
+  const possessor={id:"possessor",name:"Possessor",system:{class:"antiprogramattacker",isRezzed:true},
+    update:documentUpdate,toObject:getItemData};
+  const worm={id:"worm",name:"Worm",system:{class:"booster",isRezzed:true},
+    update:documentUpdate,toObject:getItemData,async delete(){this.deleted=true;}};
+  f.actor.getEquippedCyberdeck().getInstalledItems=()=>[possessor];
+  const deck={id:"victim-deck",type:"cyberdeck",system:{equipped:"equipped"},getInstalledItems:()=>worm.deleted ? [] : [worm]};
+  const actor={id:"victim",uuid:"Actor.victim",items:new Collection([deck]),getEquippedCyberdeck:()=>deck};
+  await f.command(f.runner,"join",f.body,f.ap);
+  const controller=f.run.id;
+  const target={id:"victim",uuid:"Scene.net.Token.victim",actor,parent:f.net};
+  f.net.tokens.set(target.id,target);
+  const party=flag(f.net,"flags.pneuma-nettools.run");
+  party.members.push({id:"victim",avatarId:target.id,bodyUuid:target.uuid,userId:f.solo.id,
+    combatId:f.combat.id,combatantId:"soloRow",resident:true});
+  const swarm={controller,victim:"victim",turn:"fight/1/0/runnerRow",changes:{worm:true},lockRound:1};
+  party.shared={...party.shared,swarms:[swarm]};
+  const victim=()=>({...party.members[1],session:{...party.shared}});
+  assert.equal(borrowedPrograms(f.net,f.run,swarm.turn)[0].item,worm);
+  assert.ok(effectivePrograms(f.actor,f.net).includes(worm));
+  assert.ok(!effectivePrograms(actor,f.net).includes(worm));
+  f.combat.nextTurn();
+  await as(f.gm,()=>expireSwarm(f.net,victim(),f.combat));
+  assert.equal(worm.system.isRezzed,false);
+  assert.equal(swarmLocked(victim(),worm,f.combat),true);
+  assert.ok(!effectivePrograms(f.actor,f.net).includes(worm));
+  worm.system.isRezzed=true;
+  party.shared.possessions=[{controller,victim:"victim",possessor:possessor.id,program:worm.id,recipient:controller}];
+  assert.equal(activePossessions(f.net,victim()).length,1);
+  await as(f.gm,()=>settlePossessions(f.net,victim()));
+  assert.equal(worm.deleted,true);
+  assert.equal(possessor.name,"Worm");
+  assert.equal(possessor.system.isRezzed,false);
+});
+
+test("Typhoid Mary destroys the attacking program or falls back to hardware for Zap",async t=>{
+  const f=await fixture(t);
+  const {maryDetonation}=await import("../dist/scripts/progmas.js");
+  const sword={id:"sword",name:"Sword",system:{class:"antiprogramattacker",isRezzed:false},async delete(){this.deleted=true;}};
+  const hardware={id:"hardware",name:"Hardware",async delete(){this.deleted=true;}};
+  f.actor.getEquippedCyberdeck().getInstalledItems=type=>type==="program" && !sword.deleted ? [sword] :
+    type==="itemUpgrade" && !hardware.deleted ? [hardware] : [];
+  const mary={parent:f.net,actor:{type:"blackIce",name:"Wisp"},flags:{"pneuma-nettools":{typhoidMary:true}}};
+  await as(f.gm,()=>maryDetonation(mary,f.actor,sword));
+  assert.equal(sword.deleted,true);
+  assert.equal(hardware.deleted,undefined);
+  await as(f.gm,()=>maryDetonation(mary,f.actor,undefined,true));
+  assert.equal(hardware.deleted,true);
+});
+
+test("Shadow clears active Boosters or applies both next-turn restrictions when none are active",async t=>{
+  const f=await fixture(t);
+  const {netRestricted}=await import("../dist/scripts/net-effects.js");
+  const scope="flags.pneuma-nettools.";
+  write(f.net,scope+"runMap",{entryId:"entry",rooms:[{id:"entry",parentId:null,x:100,y:100,bounds:[0,0,500,500]}]});
+  const shadow={id:"shadow",name:"Shadow",system:{class:"antipersonnelattacker",atk:0,isRezzed:false}};
+  const deck=f.actor.getEquippedCyberdeck();
+  deck.getInstalledItems=type=>type==="program" ? [shadow] : [];
+  deck.createRoll=()=>({resultTotal:16,async roll(){}});
+  const booster={id:"booster",name:"Worm",system:{class:"booster",isRezzed:true},update:documentUpdate};
+  const otherDeck={id:"other-deck",type:"cyberdeck",system:{equipped:"equipped"},getInstalledItems:()=>[booster]};
+  const role={id:"other-role",type:"role",system:{rank:4}};
+  const opponent={id:"opponent",uuid:"Actor.opponent",name:"Opponent",type:"mook",items:new Collection([role,otherDeck]),
+    system:{roleInfo:{activeNetRole:role.id}},effects:[],getEquippedCyberdeck:()=>otherDeck,testUserPermission:user=>user.isGM || user===f.solo,
+    async createEmbeddedDocuments(_type,documents){const created=documents.map(data=>({...data,id:"effect"}));this.effects.push(...created);return created;}};
+  const opponentToken={id:"opponent",name:"Opponent",actor:opponent,parent:f.net,x:200,y:100,hidden:false,getCenterPoint:tokenCenter};
+  Object.defineProperty(opponentToken,"_source",{get(){return this;}});
+  f.net.tokens.set(opponentToken.id,opponentToken);
+  game.settings={get:()=>undefined};
+  game.messages=new Collection();
+  globalThis.Roll=class {async evaluate(){return {total:4};}};
+  globalThis.document={createElement:()=>({textContent:"",outerHTML:"<p></p>",append(){},setAttribute(){}})};
+  globalThis.ChatMessage={getSpeaker:()=>({}),create:async data=>{
+    const card={...data,author:f.gm,id:"shadow-"+game.messages.size,update:documentUpdate};
+    game.messages.set(card.id,card);return card;
+  }};
+  await f.command(f.runner,"join",f.body,f.ap);
+  f.combat.turns=[...f.combat.combatants];
+  f.combat.turns[1].actor=opponent;
+  const hit=async()=>{
+    await f.call(f.runner,"runActivity",f.net,{id:"activate-program",program:shadow.id,target:opponentToken.id});
+    const messageId=f.run.session.exchange.messageId;
+    await f.call(f.gm,"respondToNetAttack",f.net,f.run.id,messageId,false);
+    await f.call(f.gm,"netDamageAction",f.net,f.run.id,messageId,false);
+  };
+  await hit();
+  assert.equal(booster.system.isRezzed,false);
+  assert.equal(opponent.effects.length,0);
+  f.combat.nextTurn();f.combat.nextTurn();
+  await hit();
+  assert.equal(opponent.effects.length,1);
+  assert.equal(netRestricted(opponent,"restrictExit"),false);
+  f.combat.nextTurn();
+  assert.equal(netRestricted(opponent,"restrictExit"),true);
+  assert.equal(netRestricted(opponent,"restrictIcePrograms"),true);
+  f.combat.nextTurn();
+  assert.equal(netRestricted(opponent,"restrictExit"),false);
+});
+
+test("a live Watcher detects stealth Jack In and its Slide restriction waits until the victim's next turn",async t=>{
+  const f=await fixture(t);
+  const {netWatchers}=await import("../dist/scripts/net-stealth.js");
+  const {netRestricted,planNetEffects}=await import("../dist/scripts/net-effects.js");
+  const watcher={id:"watcher",actor:{type:"blackIce",name:"Watcher",system:{stats:{rez:{value:15}}}},parent:f.net};
+  f.net.tokens.set(watcher.id,watcher);
+  assert.deepEqual(netWatchers(f.net,f.body).map(({rank})=>rank),[5]);
+  watcher.actor.system.stats.rez.value=0;
+  assert.deepEqual(netWatchers(f.net,f.body),[]);
+
+  f.row.actor=f.actor;
+  f.combat.turns=[...f.combat.combatants];
+  f.actor.effects=planNetEffects(f.actor,"Watcher",[{
+    outcome:{operation:"restrictSlide",target:"netrunner",duration:"nextTurn"},value:0,time:0,
+  }],f.combat).data;
+  assert.equal(netRestricted(f.actor,"restrictSlide"),false);
+  f.combat.nextTurn();
+  assert.equal(netRestricted(f.actor,"restrictSlide"),false);
+  f.combat.nextTurn();
+  assert.equal(netRestricted(f.actor,"restrictSlide"),true);
+  f.combat.nextTurn();
+  assert.equal(netRestricted(f.actor,"restrictSlide"),false);
 });
 
 test("Stealth Jack In costs two NET Actions and successful evasion leaves ICE out of initiative",async t=>{
@@ -3285,8 +3540,9 @@ test("scan cost stays bounded across movement, entry, editor and password lookup
   assert.equal(reads,250);
   const {DEFAULT_OBJECTS,objectCatalog}=await import("../dist/scripts/architecture-catalog.js");
   const {floorPasswords}=await import("../dist/scripts/net-session.js");
-  const actors=Array.from({length:988},()=>({type:"npc"}));
-  for(const {id} of DEFAULT_OBJECTS.filter(e=>e.id.startsWith("ice-")))
+  const iceEntries=DEFAULT_OBJECTS.filter(e=>e.id.startsWith("ice-"));
+  const actors=Array.from({length:1000-iceEntries.length},()=>({type:"npc"}));
+  for(const {id} of iceEntries)
     actors.push({uuid:"Actor."+id,type:"blackIce",flags:{"pneuma-nettools":{bundledActor:id}}});
   let visits=0;
   game.actors={*[Symbol.iterator](){for(const actor of actors){visits++;yield actor;}}};

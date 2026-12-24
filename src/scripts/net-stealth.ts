@@ -6,29 +6,45 @@ import { netCheck, type NetRoll, type NetRollOptions } from "./net-roll.js";
 import { runnersFor, type NetRun } from "./run-party.js";
 import { MODULE_ID } from "./run-channel.js";
 import { programProfile } from "./net-session.js";
+import { deployedBy, netIceKind } from "./deck-ice.js";
+import {effectivePrograms} from "./progmas.js";
+import {netDefinitions} from "./reference-settings.js";
 
 const get=(doc:object,path:string)=>foundry.utils.getProperty(doc,path);
 export const stealthPath="flags."+MODULE_ID+".stealthUserId";
 export const interfaceRank=(actor:Actor)=>Number(get(actor.items?.get(String(get(actor,"system.roleInfo.activeNetRole"))) ?? {},"system.rank")) || 0;
 
-export function netBonus(actor:Actor, subject:"cloak"|"pathfinder"|"speed") {
+export function programCheckAdjustment(actor:Actor,subject:string,scene?:Scene,definitions?:ReturnType<typeof netDefinitions>) {
   const key="bonuses."+subject;
-  const native=Number(get(actor,key)) || 0;
-  return native+installedPrograms(actor).filter(item=>activeProgram(item)).reduce((sum,item)=>{
-    const configured=programProfile(item)?.mechanics?.outcomes.filter(outcome=>outcome.operation==="checkModifier" && outcome.subject===subject)
+  const owned=installedPrograms(actor).filter(item=>activeProgram(item));
+  const programs=effectivePrograms(actor,scene);
+  if (owned.length || programs.length) definitions ??= netDefinitions("programs");
+  return [...new Set([...owned,...programs])].reduce((sum,item)=>{
+    const configured=programProfile(item,definitions)?.mechanics?.outcomes.filter(outcome=>outcome.operation==="checkModifier" && outcome.subject===subject)
       .reduce((total,outcome)=>total+(Number(outcome.value)||0),0);
     if (configured===undefined) return sum;
-    const existing=Array.from(item.effects ?? []).filter(effect=>effect.transfer && !effect.disabled)
-      .flatMap(effect=>effect.changes).filter(change=>change.key===key).reduce((total,change)=>total+(Number(change.value)||0),0);
-    return sum+configured-existing;
+    const existing=owned.includes(item) ? Array.from(item.effects ?? []).filter(effect=>effect.transfer && !effect.disabled)
+      .flatMap(effect=>effect.changes).filter(change=>change.key===key).reduce((total,change)=>total+(Number(change.value)||0),0)
+      : 0;
+    return sum+(programs.includes(item) ? configured : 0)-existing;
   },0);
+}
+
+export function netBonus(actor:Actor,subject:"cloak"|"pathfinder"|"speed",scene?:Scene) {
+  return (Number(get(actor,"bonuses."+subject)) || 0)+programCheckAdjustment(actor,subject,scene);
 }
 
 export function netWatchers(scene:Scene, body:TokenDocument) {
   const members=runnersFor(scene);
   const physical=physicalScene(scene);
   return Array.from(scene.tokens).flatMap(token=>{
-    if (!token.actor || token.actor.uuid===body.actor?.uuid || String(token.actor.type).toLowerCase()==="blackice") return [];
+    if (!token.actor || token.actor.uuid===body.actor?.uuid) return [];
+    if (String(token.actor.type).toLowerCase()==="blackice") {
+      const owner=deployedBy(token);
+      if (netIceKind(token)!=="watcher" || !(Number(get(token.actor,"system.stats.rez.value"))>0) ||
+        owner?.run.bodyUuid===body.uuid || owner && token.disposition===body.disposition && body.disposition>0) return [];
+      return [{token,actor:token.actor,rank:5}];
+    }
     const member=members.find(run=>run.avatarId===token.id);
     if (member?.bodyUuid===body.uuid) return [];
     const demon=String(token.actor.type).toLowerCase()==="demon";

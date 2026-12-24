@@ -1,5 +1,6 @@
 import {isResidentToken,residentTokens,runnersFor} from "./run-party.js";
 import {enteredNetFloors,mapFor,revealedNetFloors,tokenRoom} from "./net-session.js";
+import { netIceKind } from "./deck-ice.js";
 
 let artworkFilter:PIXI.Filter|undefined;
 export function netArtworkFilter() { return artworkFilter ??= new PIXI.Filter(); }
@@ -45,10 +46,19 @@ export function perceptionView(scene:Scene) {
   return pass.view;
 }
 
+export function shadeDetected(token:TokenDocument,view:ReturnType<typeof netView>,floorId?:string) {
+  if (view.full || String(token.actor?.type).toLowerCase()!=="blackice" || netIceKind(token)!=="shade") return true;
+  const floor=floorId ?? (token.parent && tokenRoom(token.parent,token)?.id) ??
+    String(foundry.utils.getProperty(token,"flags.pneuma-nettools.generatedIce.floorId") ?? "");
+  const id=token.id;
+  return view.entered.has(floor) || !!id && view.runs.some(run=>!run.netOwner && run.session?.detectedShades?.includes(id));
+}
+
 export function netTokenVisibility(token:TokenDocument):boolean|undefined {
   const scene=token.parent;
   if (!scene || !mapFor(scene)?.rooms?.length) return;
-  const {full,authorized,known,runs,selected}=perceptionView(scene);
+  const view=perceptionView(scene);
+  const {full,authorized,known,runs,selected}=view;
   const flags=token.flags?.["pneuma-nettools"];
   const generated=["generatedIce","generatedDemon","generatedObject","generatedRoot"].some(key=>
     foundry.utils.getProperty(flags ?? {},key));
@@ -63,5 +73,5 @@ export function netTokenVisibility(token:TokenDocument):boolean|undefined {
   if (selected && token!==selected && foundry.utils.getProperty(flags ?? {},"stealthUserId")) return false;
   if (participant && !participant.netOwner) return true;
   const floor=tokenRoom(scene,token);
-  return !!floor && known.has(floor.id);
+  return !!floor && known.has(floor.id) && shadeDetected(token,view,floor.id);
 }

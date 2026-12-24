@@ -112,6 +112,8 @@ test("players, spectators and GM preview share exploration and Pathfinder while 
     flags:{[ns]:{generatedIce:{kind:"ice-wisp",floorId}}}});
   const lobbyWisp=wisp("lobby-wisp","entry",100);
   const branchWisp=wisp("branch-wisp","second",300);
+  const shade={...wisp("branch-shade","second",300),actor:{type:"blackIce"},
+    flags:{[ns]:{generatedIce:{kind:"ice-shade",floorId:"second"}}}};
   const detects=(source=avatar,target=netObject)=>
     mode._canDetect({object:new TokenPlaceable(source)},new TokenPlaceable(target));
   const view=new Container();
@@ -212,6 +214,14 @@ test("players, spectators and GM preview share exploration and Pathfinder while 
   await Promise.resolve();
   assert.deepEqual(labels(),[["FLOOR\n1A",0.82],["FLOOR\n2A",0.82]]);
   assert.equal(netTokenVisibility(branchWisp),true);
+  assert.equal(netTokenVisibility(shade),false,"ordinary floor scouting does not reveal Shade");
+  assert.equal(detects(otherAvatar,shade),false);
+  member.session={detectedShades:[shade.id]};
+  hooks.updateScene(scene,{["flags."+ns+".run.members"]:[member,other]});
+  await Promise.resolve();
+  assert.equal(netTokenVisibility(shade),true,"the party shares a successful Shade detection");
+  assert.equal(detects(otherAvatar,shade),true);
+  delete member.session;
   assert.equal(netTokenVisibility({...netObject,hidden:true}),false);
   assert.equal(netTokenVisibility(wisp("root","terminal",600)),false);
   assert.equal(netTokenVisibility(avatar),true);
@@ -228,6 +238,7 @@ test("players, spectators and GM preview share exploration and Pathfinder while 
   assert.deepEqual(avatar.flags[ns].visitedFloors,["entry","second","terminal"]);
   assert.deepEqual(scene.flags[ns].run.enteredFloors,["entry","second","terminal"]);
   assert.equal(detects(avatar,branchWisp),true);
+  assert.equal(detects(avatar,shade),true,"entering the floor reveals Shade normally");
 
   game.user={id:"runner",isActiveGM:false};
   assert.equal(detects(avatar,lobbyWisp),true);

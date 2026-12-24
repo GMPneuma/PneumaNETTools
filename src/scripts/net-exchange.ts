@@ -31,6 +31,7 @@ export interface NetExchange {
   target:string;
   defense?:RollTerm;
   iceProfile?:IceAttackProfile;
+  attackModifier?:number;
 }
 
 type ExchangeResult = {defense:number;defenseRoll?:NetRoll;defenseBreakdown?:string;defenseHTML?:string;outcomeBreakdown?:string;

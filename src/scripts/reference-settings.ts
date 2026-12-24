@@ -34,6 +34,16 @@ const programs: [string,string,string][] = [
   ["Superglue","A restraint program that limits a runner's escape.","superglue"],
   ["Vrizzbolt","A neural attack that slows a runner's next turn.","vrizzbolt"],
 ];
+const progmasPrograms: Entry[] = [
+  {id:"superballs",name:"Superballs",description:"A Booster that distracts pursuing Black ICE.",programClass:"Booster"},
+  {id:"shadow",name:"Shadow",description:"An Anti-Personnel Attacker that disrupts enemy Boosters.",programClass:"Attacker"},
+  {id:"portal",name:"Portal",description:"A Booster that grants chosen runners and programs passage through an obstruction.",programClass:"Booster"},
+  {id:"reflector",name:"Reflector",description:"A Defender that absorbs Zap damage while active.",programClass:"Defender"},
+  {id:"multishot",name:"Multishot",description:"An Attacker that launches up to two Bolt programs.",programClass:"Attacker"},
+  {id:"murphy",name:"Murphy",description:"An Attacker that scrambles program activation.",programClass:"Attacker"},
+  {id:"possessor",name:"Possessor",description:"An Anti-Program Attacker that redirects an enemy program.",programClass:"Attacker"},
+  {id:"swarm",name:"Swarm",description:"An Attacker that temporarily grants access to enemy programs.",programClass:"Attacker"},
+];
 const retiredNetActions = new Set(["jack in","jack out","miscellaneous net action"]);
 // An optional third field identifies the previous stock wording in saved catalogs.
 const netActions: [string,string,string?][] = [
@@ -49,9 +59,10 @@ const netActions: [string,string,string?][] = [
   ["Zap","Runners and Demons roll Interface to deal brain damage to a runner or REZ damage to a program, Black ICE, or Demon.","Use your Interface to deal brain damage to a Netrunner or REZ damage to a program."],
 ];
 
-const stockProgramClasses = new Map(programs.map(([name], index) =>
+const stockProgramClasses = new Map<string,ProgramClass>(programs.map(([name], index) =>
   [name.toLowerCase(), index < 4 ? "Booster" : index < 7 ? "Defender" : "Attacker"] as const,
 ));
+for (const entry of progmasPrograms) stockProgramClasses.set(entry.name.toLowerCase(),entry.programClass!);
 
 function programClass(entry:Entry): ProgramClass | null {
   if (entry.programClass === null) return null;
@@ -97,15 +108,23 @@ function prepareEntry(entry:Entry, key:CatalogKey): Entry {
 function registerCatalog(key:CatalogKey, defaults:[string,string,string?][]) {
   const settings = game.settings!;
   settings.register("pneuma-nettools",key,{
-    scope:"world",config:false,type:Array,default:defaults.map(([name,description])=>prepareEntry({name,description},key)),
+    scope:"world",config:false,type:Array,default:withProgmas(defaults.map(([name,description])=>({name,description})),key)
+      .map(entry=>prepareEntry(entry,key)),
   });
+}
+
+function withProgmas(entries:Entry[],key:CatalogKey) {
+  if (key!=="programs") return entries;
+  entries=entries.filter(Boolean);
+  const ids=new Set(entries.flatMap(entry=>[entry.id,entryId(entry.name)]));
+  return [...entries,...progmasPrograms.filter(entry=>!ids.has(entry.id!))];
 }
 
 export function referencePanel(key:CatalogKey, changed:()=>void) {
   const title=key==="programs" ? "Programs" : "NET Actions";
   const settings=game.settings!;
   let original = JSON.stringify(settings.get("pneuma-nettools",key));
-  let entries:Entry[] = (JSON.parse(original) as Entry[])
+  let entries:Entry[] = withProgmas(JSON.parse(original) as Entry[],key)
     .filter(entry => key !== "netActions" || !retiredNetActions.has(entry.name.trim().toLowerCase()))
     .map(entry => prepareEntry(entry,key));
   let savedEntries = JSON.stringify(entries);
@@ -116,7 +135,7 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
   const form=document.createElement("div");
   form.className="pnt-reference-form";
   const program=key==="programs";
-  const builtInIds=new Set((program ? programs : netActions).map(([name])=>entryId(name)));
+  const builtInIds=new Set((program ? [...programs,...progmasPrograms.map(entry=>[entry.name])] : netActions).map(([name])=>entryId(name)));
   const canRemove=(entry:Entry)=>!!entry.id && !builtInIds.has(entry.id);
   const readOnly=(entry:Entry)=>program && builtInIds.has(entry.id ?? entryId(entry.name));
   const noun=program ? "program" : "NET action";
@@ -279,7 +298,7 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
     return true;
   }
   async function save() {
-    const savedPrograms=program ? new Map((JSON.parse(original) as Entry[]).map(entry=>[entry.id ?? entryId(entry.name),entry])) : undefined;
+    const savedPrograms=program ? new Map(withProgmas(JSON.parse(original) as Entry[],key).map(entry=>[entry.id ?? entryId(entry.name),entry])) : undefined;
     const values=entries.map(e=>readOnly(e) ? savedPrograms!.get(e.id!)! :
       {...e,name:e.name.trim(),description:e.description.trim(),effect:e.effect?.trim()});
     await saveSetting(key,values,original);
@@ -290,7 +309,7 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
 }
 
 export function netDefinitions(key:CatalogKey) {
-  const entries = game.settings?.get("pneuma-nettools",key) ?? [];
+  const entries = withProgmas(game.settings?.get("pneuma-nettools",key) ?? [],key);
   return entries.filter(entry=>key==="programs" || !retiredNetActions.has(entry.name.trim().toLowerCase()))
     .map(entry=>prepareEntry(key==="programs" ? {...entry,art:entry.art ?? defaultProgramArtwork(entry)} : entry,key));
 }

@@ -187,6 +187,16 @@ These controls require a Demon actor. Older Demon floor objects are markers. Rem
 
 In **Compendium Packs → NetTools**, open **Black ICE Programs**. Drag a program onto a character sheet and install it on the cyberdeck. As GM, set the starting stats on the matching Black ICE actor or import a configured actor and assign it in **NET Catalog → NET Objects**. Each new spawn reads the assigned actor's current stats and starts with full REZ. Existing tokens track their own REZ. Ordinary RED program items and copies from the 0.8.1 world compendium use their own item stats.
 
+**Progmas Programs** contains the eight regular programs. **Black ICE Programs** also includes Gremlin, Shade, Typhoid Mary, and Watcher. Set up the assigned Black ICE actors using the actor-backed workflow above. Typhoid Mary takes its appearance and checks from the disguise selected when rezzing it. For an Architecture placement, pick its disguise on the floor in the NetArch editor.
+
+- Open **Portal** by right-clicking a closed obstruction and choosing which nearby NET tokens can use it. A closed Portal can trap those runners and force an unsafe Jack Out.
+- **Superballs** covers an extra Slide and then derezzes. Jacking in with multiple copies offers one free activation. **Reflector** absorbs Zap damage and deals a direct HP backlash when it goes down outside Jack Out.
+- Start **Multishot** from the runner's menu. The next two Bolt activations are free and use ATK −2. **Finish Multishot** ends it early.
+- **Murphy** and **Gremlin** block Slide and randomize program activation on the target's next turn. Use **Activate random program** on the affected runner, then choose a target if the selected program requires one.
+- After a **Swarm** hit, the attacker can operate the victim's ordinary programs from the NET menu for the rest of that turn. The module derezzes the programs Swarm activated when the victim's next turn begins and locks the affected copies through that turn.
+- Use **Possessor** on a rezzed program or player-deployed Black ICE. The NET menu lets the controller redirect its benefit or attack. If the original runner Jacks Out while the program is possessed, the Possessor item takes its place on the controller's deck as a copy.
+- **Shadow** clears active Boosters or restricts safe Jack Out and Black ICE Programs next turn if none were active. **Shade** applies both effects and needs a Pathfinder result of 14 to detect. **Watcher** deals direct HP damage, blocks Slide next turn, and counts as Interface 5 against stealth Jack In.
+
 NETTools reads the equipped RED cyberdeck and its installed upgrades. It recognizes compendium source IDs and also checks item names. Unequipped decks and loose hardware grant no bonuses. GMs can disable individual rules, edit descriptions, and adjust the listed numeric values. RED and the table handle installation restrictions.
 
 - **Jack In** offers optional bonuses in a private chat card. Microtech Scout grants a free Pathfinder roll, Microtech Warrior can rez Armor for free, and Kestrel 2 can rez up to two installed Speedy Gonzalvez copies for free. Choose the bonus before acting or moving. Hummingbird adds one NET Action per turn by default.

@@ -22,6 +22,12 @@ export function deployedBy(token:TokenDocument){
   const kind=blackIceActorSource(item)?.slice(4) ?? item.name.toLowerCase().trim().replace(/\.+$/,"");
   return {actor,item,run,kind};
 }
+export function netIceKind(token:TokenDocument) {
+  if (get(token,prefix+"typhoidMary")) return "typhoid-mary";
+  const identity=deployedBy(token)?.kind ?? get(token,prefix+"generatedIce.kind") ??
+    get(token.actor ?? {},prefix+"bundledActor") ?? token.actor?.name ?? token.name;
+  return String(identity).trim().toLowerCase().replace(/^ice-/,"").replace(/\.+$/,"");
+}
 export function iceProfileForDeck(token:TokenDocument,base:IceAttackProfile):IceAttackProfile{
   const owner=deployedBy(token);
   if(!owner)return base;

@@ -1201,6 +1201,94 @@
     }
   },
   {
+    "id": "ice-gremlin",
+    "folder": "BlackICE",
+    "actor": {
+      "name": "Gremlin",
+      "type": "blackIce",
+      "img": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp",
+      "prototypeToken": {
+        "name": "Gremlin",
+        "actorLink": false,
+        "bar1": {
+          "attribute": "stats.rez"
+        },
+        "texture": {
+          "src": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp"
+        },
+        "sight": {
+          "enabled": false
+        },
+        "disposition": -1
+      },
+      "items": [],
+      "effects": []
+    }
+  },
+  {
+    "id": "ice-typhoid-mary",
+    "folder": "BlackICE",
+    "actor": {
+      "name": "Typhoid Mary",
+      "type": "blackIce",
+      "img": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp",
+      "prototypeToken": {
+        "name": "Typhoid Mary",
+        "actorLink": false,
+        "bar1": {
+          "attribute": "stats.rez"
+        },
+        "texture": {
+          "src": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp"
+        },
+        "sight": {
+          "enabled": false
+        },
+        "disposition": -1
+      },
+      "items": [],
+      "effects": []
+    }
+  },
+  {
+    "id": "ice-shade",
+    "folder": "BlackICE",
+    "actor": {
+      "name": "Shade",
+      "type": "blackIce",
+      "img": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp",
+      "prototypeToken": {
+        "name": "Shade",
+        "actorLink": false,
+        "bar1": {"attribute": "stats.rez"},
+        "texture": {"src": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp"},
+        "sight": {"enabled": false},
+        "disposition": -1
+      },
+      "items": [],
+      "effects": []
+    }
+  },
+  {
+    "id": "ice-watcher",
+    "folder": "BlackICE",
+    "actor": {
+      "name": "Watcher",
+      "type": "blackIce",
+      "img": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp",
+      "prototypeToken": {
+        "name": "Watcher",
+        "actorLink": false,
+        "bar1": {"attribute": "stats.rez"},
+        "texture": {"src": "systems/cyberpunk-red-core/tiles/netarch/WebP/BlackIce.webp"},
+        "sight": {"enabled": false},
+        "disposition": -1
+      },
+      "items": [],
+      "effects": []
+    }
+  },
+  {
     "id": "ice-wisp",
     "folder": "BlackICE",
     "actor": {

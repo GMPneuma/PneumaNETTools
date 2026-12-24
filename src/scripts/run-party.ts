@@ -20,7 +20,7 @@ export interface NetRun {
   grants: {userId: string; previous: number | null}[];
 }
 
-type SharedState = Pick<SessionState,"unlocked"|"identified"|"nodeControls"|"iceRez">;
+type SharedState = Pick<SessionState,"unlocked"|"identified"|"nodeControls"|"iceRez"|"portals"|"swarms"|"possessions">;
 type Member = Omit<NetRun,"session"|"opened"|"watchers"|"grants"> & {session?:Omit<SessionState,keyof SharedState>};
 type Party = Pick<NetRun,"opened"|"watchers"|"grants"> & {members:Member[]; shared?:SharedState};
 const path="flags.pneuma-nettools.run";
@@ -72,8 +72,9 @@ export function demonRun(scene:Scene,token:TokenDocument,user:User,combat?:Comba
 }
 
 function split(session:SessionState) {
-  const {unlocked,identified,nodeControls,iceRez,...personal}=session;
-  return {shared:{unlocked,identified,nodeControls,...(iceRez ? {iceRez} : {})},personal};
+  const {unlocked,identified,nodeControls,iceRez,portals,swarms,possessions,...personal}=session;
+  return {shared:{unlocked,identified,nodeControls,...(iceRez ? {iceRez} : {}),
+    ...(portals ? {portals} : {}),...(swarms ? {swarms} : {}),...(possessions ? {possessions} : {})},personal};
 }
 
 export function memberOf(run:NetRun):Member {

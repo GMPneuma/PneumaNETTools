@@ -160,6 +160,16 @@ test("Wisp spawns as a separate token on the runner's floor before marking the p
   assert.equal(template.system.stats.rez.value,7);
 
   program.system.isRezzed=false;
+  program.flags["pneuma-nettools"]={blackIceActorSource:"ice-typhoid-mary"};
+  await assert.rejects(changeProgram(actor,program,true,avatar),/Choose another configured Black ICE/);
+  await changeProgram(actor,program,true,avatar,{disguise:"ice-wisp"});
+  const mary=tokens.at(-1);
+  assert.equal(mary.name,"Wisp");
+  assert.equal(mary.texture.src,"architecture-wisp.webm");
+  assert.equal(mary.flags["pneuma-nettools"].typhoidMary,true);
+  assert.deepEqual(mary.delta.system.stats,{per:4,spd:4,atk:4,def:7,rez:{max:1,value:1}});
+  program.flags["pneuma-nettools"]={blackIceActorSource:"ice-wisp"};
+  program.system.isRezzed=false;
   game.actors=[];
   await assert.rejects(changeProgram(actor,program,true,avatar),/Assign a Black ICE actor/);
   game.actors=[template];
@@ -200,10 +210,11 @@ test("the bundled compendium has one actor-backed two-slot program for each stoc
   const stock=DEFAULT_OBJECTS.filter(entry=>entry.id.startsWith("ice-"));
   assert.deepEqual(items.map(item=>item.name).sort(),stock.map(entry=>entry.label).sort());
   for (const item of items) {
-    const kind=item.name.toLowerCase();
+    const kind=item.name.toLowerCase().replaceAll(" ","-");
     assert.equal(item.type,"program");
     assert.equal(item.flags["pneuma-nettools"].blackIceActorSource,"ice-"+kind);
-    assert.equal(item.img,`systems/cyberpunk-red-core/icons/compendium/blackice/${kind}.webp`);
+    assert.equal(item.img,["gremlin","shade","typhoid-mary","watcher"].includes(kind) ? stock.find(entry=>entry.id==="ice-"+kind).art :
+      `systems/cyberpunk-red-core/icons/compendium/blackice/${kind}.webp`);
     assert.deepEqual(item.system,{
       class:"blackice",size:2,isRezzed:false,per:0,spd:0,atk:0,def:0,rez:{value:0,max:0},
       damage:{standard:"",blackIce:""},
@@ -230,7 +241,7 @@ test("custom ICE saves multiple typed effects and keeps all ten stats selectable
   assert.equal(saved.effects[0].stats.length,10);
   assert.equal(saved.effects[2].count,1);
   assert.equal(saved.effects[7].text,"Resolve the alarm.");
-  assert.equal(stockIceProfiles.size,12);
+  assert.equal(stockIceProfiles.size,16);
   loaded.iceProfile.damage="@dice";
   await assert.rejects(saveObjectCatalog([loaded],ROOT_ART,catalogRevision()),/Damage must be/);
   loaded.iceProfile.damage="";
@@ -245,13 +256,13 @@ test("custom ICE saves multiple typed effects and keeps all ten stats selectable
 test("the bundled Actors appear under NETTools and supply the default named ICE links", async t => {
   const folder = new URL("../dist/assets/net-actors/", import.meta.url);
   const templates = JSON.parse(await readFile(new URL("actors.json", folder), "utf8"));
-  const counts = {BlackICE:12, Blanks:16, Cameras:3, Demon:3, NetObjects:4};
+  const counts = {BlackICE:16, Blanks:16, Cameras:3, Demon:3, NetObjects:4};
   for (const [name, count] of Object.entries(counts)) {
     assert.equal(templates.filter(template => template.folder === name).length, count);
   }
-  assert.equal(templates.length, 38);
+  assert.equal(templates.length, 42);
   const artworkOnly=templates.filter(({actor})=>["blackIce","demon"].includes(actor.type));
-  assert.equal(artworkOnly.length,32);
+  assert.equal(artworkOnly.length,36);
   for (const {id,actor} of artworkOnly) {
     assert.equal(actor.system,undefined,id);
     assert.equal(actor.prototypeToken.delta,undefined,id);
@@ -260,8 +271,9 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   }
   const prefix = "modules/pneuma-nettools/assets/net-actors/";
   const paths = new Set(templates.flatMap(({actor}) => [actor.img, actor.prototypeToken.texture.src]));
-  assert.equal(paths.size, 70);
+  assert.equal(paths.size, 71);
   for (const path of paths) {
+    if (path===DEFAULT_OBJECTS.find(entry=>entry.id==="blackice").art) continue;
     assert.ok(path.startsWith(prefix));
     await access(new URL(path.slice(prefix.length), folder));
   }
@@ -288,7 +300,7 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   game.user.isActiveGM = true;
   await Promise.all([ensureBundledNetActors(), ensureBundledNetActors()]);
   assert.equal(batches, 5);
-  assert.equal(game.actors.length, 38);
+  assert.equal(game.actors.length, 42);
   const root = game.folders.find(folder => folder.name === "NETTools");
   for (const [name, count] of Object.entries(counts)) {
     const folder = game.folders.find(folder => folder.name === name && folder.folder === root);
@@ -313,7 +325,7 @@ test("the bundled Actors appear under NETTools and supply the default named ICE 
   assert.equal(cameras[0].prototypeToken.sight.range, 30);
   assert.equal(batches, 5);
   const entries = objectCatalog();
-  assert.equal(entries.filter(entry => entry.id.startsWith("ice-") && entry.actorUuid).length, 12);
+  assert.equal(entries.filter(entry => entry.id.startsWith("ice-") && entry.actorUuid).length, 16);
   const entry = entries.find(entry => entry.id === "ice-asp");
   assert.equal(entry.actorUuid, asp.uuid);
   assert.equal(entry.art, asp.img);
@@ -334,8 +346,10 @@ test("program portraits are bundled as artwork and preserve world customizations
     async set(_scope,key,value){values.set(key,value);}};
   registerReferenceSettings();
   const programs=netDefinitions("programs");
-  assert.equal(programs.length,15);
-  for (const entry of programs) {
+  assert.equal(programs.length,23);
+  assert.equal(programs.find(entry=>entry.id==="superballs").programClass,"Booster");
+  assert.equal(programs.find(entry=>entry.id==="shadow").programClass,"Attacker");
+  for (const entry of programs.filter(entry=>!["superballs","shadow","portal","reflector","multishot","murphy","possessor","swarm"].includes(entry.id))) {
     assert.match(entry.art,/\/art\/Programs\/[^/]+\.webp$/);
     const file=entry.art.split("/").at(-1);
     await access(new URL(`../dist/assets/net-actors/art/Programs/${file}`,import.meta.url));

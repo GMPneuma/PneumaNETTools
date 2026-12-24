@@ -143,6 +143,16 @@ export const DEFAULT_OBJECTS: CatalogEntry[] = [
   coreObject("file", "File", "File", [instanceField("journalPageUuid","Link to Journal Page")]),
   coreObject("controlnode", "Control Node", "ControlNode", [instanceField("tokenUuid", "Link to Token")]),
   ...["Black ICE", "Asp", "Dragon", "Giant", "Hellhound", "Killer", "Kraken", "Liche", "Raven", "Sabertooth", "Scorpion", "Skunk", "Wisp"].map(blackIce),
+  ...["Gremlin","Shade","Typhoid Mary","Watcher"].map(name=>{
+    const kind=name.toLowerCase().replaceAll(" ","-");
+    const entry={...blackIce(name),id:"ice-"+kind,art:artPath+"BlackIce.webp",native:{content:ice,blackice:kind}};
+    if (kind==="typhoid-mary") entry.fields=[...entry.fields,{
+      ...instanceField("disguise","Black ICE disguise"),
+      choices:Object.fromEntries(["Asp","Dragon","Giant","Gremlin","Hellhound","Killer","Kraken","Liche","Raven","Sabertooth","Scorpion","Shade","Skunk","Watcher","Wisp"]
+        .map(label=>["ice-"+label.toLowerCase(),label])),
+    }];
+    return entry;
+  }),
   ...["Demon", "Balron", "Efreet", "Imp"].map((name): CatalogEntry => ({
     id: name === "Demon" ? "demon" : "demon-" + name.toLowerCase(), label: name,
     art: artPath + name + ".webp", group: "Demon", fields: creatureFields(demonFields, name === "Demon"),

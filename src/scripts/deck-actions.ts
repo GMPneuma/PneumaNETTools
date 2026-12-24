@@ -2,13 +2,15 @@ import {combatScenes} from "./run-index.js";
 import {currentDeck,gear,source,deckDisabled} from "./deck-gear.js";
 import {MODULE_ID,onGMQueue,sceneResources,sendCommand,type Command} from "./run-channel.js";
 import {runnersFor,type NetRun} from "./run-party.js";
-import {installedPrograms,activeProgram} from "./native-net.js";
+import {installedPrograms,activeProgram,isSuperballs} from "./native-net.js";
 import {planActivity} from "./net-session.js";
 
 const path="flags."+MODULE_ID+".entryBonus";
+const superballsPath="flags."+MODULE_ID+".entrySuperballs";
+const entryPaths=[path,superballsPath];
 const get=(o:object,key:string)=>foundry.utils.getProperty(o,key);
 const turn=(combat?:Combat)=>combat?.started ? [combat.id,combat.round,combat.turn,combat.combatant?.id].join("/") : "";
-interface Offer {sceneId:string;runId:string;userId:string;deckId:string;turn:string;label:string;max:number;messageId?:string}
+interface Offer {sceneId:string;runId:string;userId:string;deckId:string;turn:string;label:string;max:number;messageId?:string;programs?:string[]}
 export function opening(actor:Actor){
   const ready=installedPrograms(actor).filter(item=>!activeProgram(item));
   if(gear(actor,"scout"))return {label:"Free Pathfinder",max:1,items:[]};
@@ -20,36 +22,52 @@ export function opening(actor:Actor){
   if(items.length)return {label:warrior?"Rez Armor":"Rez Speedy Gonzalvez",max:Math.min(count,items.length),items};
 }
 
-export async function offerEntry(scene:Scene,run:NetRun,actor:Actor){
-  const choice=opening(actor),avatar=scene.tokens.get(run.avatarId);
-  if(!choice || !avatar)return;
-  const offer:Offer={sceneId:scene.id!,runId:run.id,userId:run.userId,deckId:currentDeck(actor)!.id!,
-    turn:turn(run.combatId ? game.combats?.get(run.combatId) : undefined),label:choice.label,max:choice.max};
-  const message=await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:[run.userId],
-    content:"<strong>Jack In</strong><p>Optional deck bonus before your first action.</p>",
-    flags:{[MODULE_ID]:{space:"netspace",entryBonus:offer}}});
-  if(message)await avatar.update({[path]:{...offer,messageId:message.id}});
+function superballsChoices(actor:Actor) {
+  const copies=installedPrograms(actor).filter(isSuperballs);
+  return copies.length>1 ? copies.filter(item=>item.id && !activeProgram(item)) : [];
 }
 
-export async function expireEntry(scene:Scene,run:NetRun){
+export async function offerEntry(scene:Scene,run:NetRun,actor:Actor){
+  const choice=opening(actor),avatar=scene.tokens.get(run.avatarId),deckId=currentDeck(actor)?.id;
+  if(!avatar || !deckId)return;
+  const post=async(key:string,label:string,max:number,programs?:string[])=>{
+    const offer:Offer={sceneId:scene.id!,runId:run.id,userId:run.userId,deckId,
+      turn:turn(run.combatId ? game.combats?.get(run.combatId) : undefined),label,max,programs};
+    const message=await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:[run.userId],
+      content:"<strong>Jack In</strong><p>Optional deck bonus before your first action.</p>",
+      flags:{[MODULE_ID]:{space:"netspace",entryBonus:offer}}});
+    if(message)await avatar.update({[key]:{...offer,messageId:message.id}});
+  };
+  if(choice)await post(path,choice.label,choice.max);
+  const copies=superballsChoices(actor);
+  if(copies.length)await post(superballsPath,"Rez Superballs for free",1,copies.map(item=>item.id!));
+}
+
+export async function expireEntry(scene:Scene,run:NetRun,keys=entryPaths){
   const avatar=scene.tokens.get(run.avatarId);
-  const offer=avatar && get(avatar,path) as Offer|undefined;
-  if(!avatar || !offer)return;
-  await avatar.update({["flags."+MODULE_ID+".-=entryBonus"]:null});
-  if(offer.messageId)await game.messages?.get(offer.messageId)?.update({["flags."+MODULE_ID+".-=entryBonus"]:null,
-    content:"<strong>Jack In</strong><p>Deck bonus closed.</p>"}).catch(console.error);
+  if(!avatar)return;
+  for(const key of keys){
+    const offer=get(avatar,key) as Offer|undefined;
+    if(!offer)continue;
+    await avatar.update({["flags."+MODULE_ID+".-="+key.split(".").at(-1)]:null});
+    if(offer.messageId)await game.messages?.get(offer.messageId)?.update({["flags."+MODULE_ID+".-=entryBonus"]:null,
+      content:"<strong>Jack In</strong><p>Deck bonus closed.</p>"}).catch(console.error);
+  }
 }
 
 export async function takeEntry(scene:Scene,run:NetRun,actor:Actor,cmd:Command){
-  const offer=get(scene.tokens.get(run.avatarId)??{},path) as Offer|undefined;
-  const choice=opening(actor);
+  const avatar=scene.tokens.get(run.avatarId)??{};
+  const key=entryPaths.find(key=>(get(avatar,key) as Offer|undefined)?.messageId===cmd.messageId);
+  const offer=key ? get(avatar,key) as Offer|undefined : undefined;
   const combat=run.combatId ? game.combats?.get(run.combatId) : undefined;
   if(!offer || offer.runId!==run.id || offer.deckId!==currentDeck(actor)?.id || !cmd.messageId || offer.messageId!==cmd.messageId ||
     offer.turn && offer.turn!==turn(combat) || run.exiting || deckDisabled(actor))throw Error("This Jack In bonus expired.");
   const count=cmd.levels ?? 0;
+  const copy=key===superballsPath ? superballsChoices(actor).find(item=>item.id===cmd.activity?.program && offer.programs?.includes(item.id!)) : undefined;
+  const choice=key===superballsPath ? copy && {label:offer.label,max:1,items:[copy]} : opening(actor);
   if(count && (!choice || choice.label!==offer.label || !Number.isSafeInteger(count)||count<1||count>Math.min(offer.max,choice.max)))
     throw Error("That deck bonus is unavailable.");
-  await expireEntry(scene,run);
+  await expireEntry(scene,run,[key!]);
   for(let i=0;i<count;i++){
     const item=choice?.items[i];
     const current=runnersFor(scene).find(r=>r.id===run.id);
@@ -73,10 +91,12 @@ export function registerEntryCards(){
     if(!game.user?.isActiveGM || changes.turn===undefined && changes.round===undefined)return;
     for(const scene of combatScenes(combat.id))for(const run of runnersFor(scene)){
       if(run.combatId!==combat.id)continue;
-      const offer=get(scene.tokens.get(run.avatarId)??{},path) as Offer|undefined;
-      if(!offer || offer.runId!==run.id)continue;
-      if(offer.turn ? offer.turn!==turn(combat) : combat.round!>1 || combat.previous?.combatantId===run.combatantId)
-        void onGMQueue(()=>expireEntry(scene,run),sceneResources(scene)).catch(console.error);
+      for(const key of entryPaths){
+        const offer=get(scene.tokens.get(run.avatarId)??{},key) as Offer|undefined;
+        if(!offer || offer.runId!==run.id)continue;
+        if(offer.turn ? offer.turn!==turn(combat) : combat.round!>1 || combat.previous?.combatantId===run.combatantId)
+          void onGMQueue(()=>expireEntry(scene,run,[key]),sceneResources(scene)).catch(console.error);
+      }
     }
   });
   Hooks.on("renderChatMessageHTML",(message,html)=>{
@@ -86,13 +106,16 @@ export function registerEntryCards(){
     host.querySelector(".pnt-entry-options")?.remove();
     const bar=document.createElement("div");
     bar.className="pnt-entry-options";
-    for(let count=offer.max;count>=0;count--){
+    const choices=offer.programs?.map((program,index)=>({program,count:1,label:offer.label+(offer.programs!.length>1 ? " (copy "+(index+1)+")" : "")})) ??
+      Array.from({length:offer.max},(_,index)=>({program:undefined,count:offer.max-index,label:offer.label+(offer.max>1 ? " ×"+(offer.max-index) : "")}));
+    for(const {program,count,label} of [...choices,{program:undefined,count:0,label:"Skip"}]){
       const button=document.createElement("button");
       button.type="button";
-      button.textContent=count ? offer.label+(offer.max>1 ? " ×"+count : "") : "Skip";
+      button.textContent=label;
       button.onclick=async()=>{
         bar.inert=true;
         try{await sendCommand({action:"entryBonus",sceneId:offer.sceneId,runId:offer.runId,levels:count,messageId:message.id!,
+          ...(program ? {activity:{id:"activate-program",program}} : {}),
           turnKey:"",bodyUuid:null,accessPointUuid:null,total:null});}
         catch(error){ui.notifications?.warn(String(error));bar.inert=false;}
       };

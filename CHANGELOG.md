@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 - 2026-12-24
+
+- Add eight programs to the Progmas Programs compendium. Superballs, Shadow, Portal, Reflector, Multishot, Murphy, Possessor and Swarm support their NET actions and effects.
+- Add Gremlin, Shade, Typhoid Mary and Watcher to Black ICE Programs and the architecture catalog.
+- Choose Typhoid Mary's disguise when rezzing it or placing it on a floor. Use the NET menu for Portal access, randomized activation and control of affected programs.
+
 ## 0.8.2 - 2026-12-19
 
 - Bundle all 12 stock Black ICE programs under **Compendium Packs → NetTools**, with Cyberpunk RED system icons and the Pneuma Compendia banner.

@@ -49,6 +49,9 @@ export type IceAttackProfile = {
   damage: string;
   destroyAtZero: boolean;
   effects: IceEffect[];
+  directHP?: boolean;
+  derezBoosters?: boolean;
+  nextTurnRestrictions?: ("restrictSlide" | "restrictExit" | "restrictIcePrograms" | "randomizeProgram")[];
 };
 
 export function defaultIceProfile(target: IceClass = "personnel"): IceAttackProfile {
@@ -149,5 +152,9 @@ export const stockIceProfiles = new Map<string, IceAttackProfile>([
   ["scorpion", stock("", statPenalty("move"))],
   ["skunk", stock("", {kind: "checks", checks: ["slide"], amount: "-2"})],
   ["wisp", stock("1d6", {kind: "actions", amount: "-1", minimum: 2})],
+  ["shade", {...stock(""), derezBoosters:true, nextTurnRestrictions:["restrictExit","restrictIcePrograms"]}],
+  ["gremlin", {...stock(""), nextTurnRestrictions:["restrictSlide","randomizeProgram"]}],
+  ["typhoid-mary", stock("")],
+  ["watcher", {...stock("1d6"), directHP:true, nextTurnRestrictions:["restrictSlide"]}],
   ["dragon", stockProgram("6d6")], ["killer", stockProgram("4d6")], ["sabertooth", stockProgram("6d6")],
 ]);

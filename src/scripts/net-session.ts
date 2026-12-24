@@ -4,7 +4,8 @@ import {brainMultiplier,gear} from "./deck-gear.js";
 import {offerDamage, type PendingDamage} from "./net-damage.js";
 import { nodeTurn, runnersFor, runnerBody, sessionUpdate } from "./run-party.js";
 import {preparePlayerControl,saveControls,type NodeControl} from "./control-ownership.js";
-import { activeDefender, activeProgram, brainDamageReduction, runnerHpPath, changeProgram, installedPrograms, nativeNetRoll, nativeProgramClass, nativeRezDamage } from "./native-net.js";
+import { activeDefender, activeProgram, activeReflector, brainDamageReduction, runnerHpPath, changeProgram, derezBoosters, installedPrograms, isSuperballs, nativeNetRoll, nativeProgramClass, nativeRezDamage, rezzedBoosters } from "./native-net.js";
+import { netIceKind } from "./deck-ice.js";
 import { finishExchange, netActionContent, openExchange, type NetExchange } from "./net-exchange.js";
 import { passwordInfo } from "./obstacle.js";
 import { linksFor, meatspaceCombat, physicalScene } from "./access.js";
@@ -17,10 +18,12 @@ import {discoverJournal,discoveryPage,type PathfinderCard} from "./pathfinder.js
 import {grantPageAccess,linkedPage} from "./journal-pages.js";
 import { netCheck, netRollOptions, withNetLuck, type NetDamageRoll, type NetRoll, type NetRollOptions } from "./net-roll.js";
 import { applyProgramEffect, iceCheckModifier, igniteRunner, pursuingIce, slidePastIce } from "./black-ice.js";
-import { breakNetStealth } from "./net-stealth.js";
+import { breakNetStealth, programCheckAdjustment } from "./net-stealth.js";
 import type { NetRun } from "./run.js";
 import { netRestricted, planNetEffects } from "./net-effects.js";
 import { isAP } from "./netarch/model.js";
+import {activePossessions,borrowedPrograms,effectivePrograms,isMary,maryDetonation,netRunnerActor,portalOnRoute,portalOpen,programOwner,programPossessed,swarmLocked,type Portal,type Possession,type Swarm} from "./progmas.js";
+import {deployedBy} from "./deck-ice.js";
 
 const scope = "flags.pneuma-nettools.";
 const revealedFloorsPath = scope+"run.revealedFloors";
@@ -44,10 +47,16 @@ export interface SessionState {
   status?:string;
   cloak?:number;
   scoutedFloors?:string[];
-  pendingScouts?:{key:string;messageId?:string;originId:string;raw:string[]}[];
+  pendingScouts?:{key:string;messageId?:string;originId:string;raw:string[];total?:number}[];
+  detectedShades?:string[];
+  multishot?:{turn:string;remaining:number};
+  scrambled?:{turn:string;programId:string};
+  portals?:Portal[];
+  possessions?:Possession[];
+  swarms?:Swarm[];
   exchange?:NetExchange | null;
 }
-const freshState = ():SessionState => ({
+export const freshState = ():SessionState => ({
   unlocked:[],identified:[],nodeControls:[],programs:[],used:{},turnUses:{},
 });
 
@@ -223,10 +232,23 @@ export function floorPasswords(scene:Scene,floorId:string,unlocked:string[]) {
 }
 
 export function netMoveBlock(scene:Scene,run:NetRun,actor:Actor,origin:Room,destination:Room) {
+  if (origin.parentId===destination.id && trappedByPortal(scene,run,destination.id))
+    return "The Portal closed. This NET obstruction blocks your return.";
   if (destination.parentId!==origin.id) return;
   if (netRestricted(actor,"restrictMovement")) return "An active NET effect blocks movement deeper into the NET.";
-  if (!run.netOwner && !(run.opened && passwordInfo(scene)) && floorPasswords(scene,origin.id,run.session?.unlocked ?? []).length)
+  if (!run.netOwner && !(run.opened && passwordInfo(scene)) && !portalPassage(scene,run,origin.id))
     return "Backdoor this floor's Password before advancing.";
+}
+
+export function portalPassage(scene:Scene,run:NetRun,floorId:string) {
+  return floorPasswords(scene,floorId,run.session?.unlocked ?? []).every(({doc})=>
+    (run.session?.portals ?? []).some(portal=>portal.obstruction===doc.id && portalOpen(scene,portal,run.avatarId)));
+}
+
+export function trappedByPortal(scene:Scene,run:NetRun,floorId?:string) {
+  if (run.netOwner) return false;
+  return portalOnRoute(scene,run).some(portal=>(floorId===undefined || portal.floor===floorId) &&
+    !(run.session?.portals ?? []).some(other=>other.obstruction===portal.obstruction && portalOpen(scene,other,run.avatarId)));
 }
 
 export function passageMovementUpdates(scene:Scene,unlocked:string[]) {
@@ -255,6 +277,12 @@ export async function revealPathfinder(scene:Scene,run:NetRun,command:Command) {
   const floors=levels===undefined ? pending.raw : pathfinderFloors(scene,origin,state,Infinity,await objectsFor(scene),levels);
   state.pendingScouts=state.pendingScouts!.filter(row=>row.key!==card.key);
   state.scoutedFloors=Array.from(new Set([...(state.scoutedFloors ?? []),...floors]));
+  if ((pending.total ?? 0)>=14 && !run.netOwner) {
+    const scouted=new Set(floors);
+    const detected=scene.tokens.filter(token=>String(token.actor?.type).toLowerCase()==="blackice" &&
+      netIceKind(token)==="shade" && scouted.has(tokenRoom(scene,token)?.id ?? ""));
+    state.detectedShades=Array.from(new Set([...(state.detectedShades ?? []),...detected.flatMap(token=>token.id ? [token.id] : [])]));
+  }
   await saveChecked(scene,{...sessionUpdate(scene,run,state),...netRevealUpdate(scene,run.netOwner ? [] : floors)});
   await message.update({[scope+"pathfinder.resolved"]:floors.length});
 }
@@ -327,11 +355,11 @@ async function interceptBrainDamage(scene:Scene,run:NetRun,defender:Actor,tokenI
   const hits=combat && get(combat,path) as Record<string,{messageId:string;name:string}>|undefined;
   const previous=Object.entries(hits ?? {}).find(([id,hit])=>id.startsWith(key) && hit.messageId===messageId);
   if (previous) return previous[1].name;
-  const shield=activeDefender(defender,"shield");
+  const shield=activeDefender(defender,"shield",effectivePrograms(defender,scene));
   if (!shield || hits?.[key+shield.id]) return;
   const flag=path+"."+key+shield.id;
   if (combat) await combat.update({[flag]:{messageId,name:shield.name}});
-  try { await changeProgram(defender,shield,false); }
+  try { await changeProgram(programOwner(defender,shield),shield,false); }
   catch (error) { if (combat) await combat.update({[path+".-="+key+shield.id]:null}); throw error; }
   return shield.name;
 }
@@ -377,6 +405,8 @@ export function activityNeedsRoll(actor:Actor,activity:Activity,run:NetRun) {
 export function activityActionCost(id:string,program?:Item,definitions?:ReturnType<typeof netDefinitions>) {
   return profileFor({id},program,definitions).mechanics?.actionCost;
 }
+
+export const isBolt=(item:Item)=>/bolt/i.test(item.name);
 
 const evaluateOutcome = async (formula:string) => {
   if (!/^[+-]?(?:\d{0,2}d\d{1,3}|\d{1,4})$/i.test(formula.trim())) throw Error("Use a signed integer or one dice term in the mechanics catalog.");
@@ -447,7 +477,14 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
   const state=foundry.utils.deepClone(run.session ?? freshState());
   if (!mapFor(scene)) throw Error("Rebuild the NetSpace scene before using these actions.");
   const origin=avatarRoom(scene,run);
-  const program=installedPrograms(actor).find(item=>item.id===activity.program);
+  if (activity.id==="move" && state.multishot?.turn===nodeTurn(turn) && state.multishot.remaining)
+    throw Error("Use a Bolt or finish Multishot first.");
+  const member=activity.sourceAvatar ? runnersFor(scene).find(row=>row.avatarId===activity.sourceAvatar && !row.exiting) : undefined;
+  const borrowed=member && borrowedPrograms(scene,run,turn).find(entry=>entry.owner.id===member.id && entry.item.id===activity.program);
+  const possession=member && activePossessions(scene,run).find(link=>link.controller===run.id && link.victim===member.id && link.program===activity.program);
+  const programActor=borrowed?.actor ?? (possession && member && netRunnerActor(scene,member)) ?? actor;
+  if (activity.sourceAvatar && !borrowed && !possession) throw Error("You no longer control that program.");
+  const program=installedPrograms(programActor).find(item=>item.id===activity.program);
   if (activity.program && !program) throw Error("Choose a program installed on the equipped deck.");
   if (activity.id==="move") {
     const destination=origin && adjacentRooms(scene,origin).find(room=>room.id===activity.target);
@@ -462,17 +499,40 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     }};
   }
 
-  let activeDefinitions=activity.id==="activate-program" ? netDefinitions("programs") : undefined;
+  const activeDefinitions=activity.id==="activate-program" ? netDefinitions("programs") : undefined;
   const definition=profileFor(activity,program,activeDefinitions), mechanics=definition.mechanics!;
   const profileId=definition.id ?? activity.id;
+  const portal=profileId==="portal";
+  const linkedCombat=run.combatId ? game.combats?.get(run.combatId) : undefined;
+  const scrambled=!resolution && activity.id==="activate-program" && netRestricted(actor,"randomizeProgram");
+  if (scrambled) {
+    if (state.scrambled?.turn!==nodeTurn(turn) || state.scrambled.programId!==program?.id)
+      throw Error("Use the randomized activation from the runner's menu.");
+    delete state.scrambled;
+  }
+  if (!resolution && program && !activity.sourceAvatar && (swarmLocked(run,program,linkedCombat) ||
+    activity.id==="deactivate-program" && programPossessed(scene,run,program)))
+    throw Error("An enemy program prevents that program change.");
+  const multishot=profileId==="multishot";
+  const boltCount=state.multishot?.turn===nodeTurn(turn) ? state.multishot.remaining : 0;
+  const freeBolt=!resolution && activity.id==="activate-program" && !!boltCount && !!program && isBolt(program);
+  if (!resolution && boltCount && !freeBolt)
+    throw Error("Use a Bolt or finish Multishot first.");
+  if (multishot && !installedPrograms(actor).some(isBolt)) throw Error("Install a Bolt program to use Multishot.");
   const limitsKey=activity.id==="activate-program" && program ? program.id! : profileId;
   if (mechanics.usesPerRun !== undefined && (state.used[limitsKey] ?? 0)>=mechanics.usesPerRun) throw Error("This entry has reached its use limit for the run.");
   const lastUse=state.turnUses[limitsKey];
   const turnCount=lastUse?.turn===turn ? lastUse.count : 0;
-  if (turn && mechanics.usesPerTurn !== undefined && turnCount>=mechanics.usesPerTurn) throw Error("This entry has reached its use limit for this turn.");
+  const slidingAction=activity.id==="slide";
+  if (slidingAction && netRestricted(actor,"restrictSlide")) throw Error("An active NET effect blocks Slide this turn.");
+  if (program && nativeProgramClass(program)==="Black ICE" && netRestricted(actor,"restrictIcePrograms"))
+    throw Error("An active NET effect blocks activating or derezzing Black ICE this turn.");
+  const overTurnLimit=!!turn && mechanics.usesPerTurn !== undefined && turnCount>=mechanics.usesPerTurn;
+  const superballs=overTurnLimit && slidingAction ? effectivePrograms(actor,scene).find(isSuperballs) : undefined;
+  if (overTurnLimit && !superballs) throw Error("This entry has reached its use limit for this turn.");
   const active=program && activeProgram(program,state.programs);
-  if (activity.id==="deactivate-program" && !active) throw Error("Choose an active program to derez.");
-  if (activity.id==="activate-program" && active) throw Error("This program is already active.");
+  if (activity.id==="deactivate-program" && (!active || possession)) throw Error("Choose a program you can derez.");
+  if (activity.id==="activate-program" && active && !possession) throw Error("This program is already active.");
   if (program && activity.id==="activate-program" && mechanics.activeCopies !== undefined) {
     const copies=installedPrograms(actor).filter(item=>item.name===program.name && activeProgram(item,state.programs));
     if (copies.length>=mechanics.activeCopies) throw Error("This program has reached its active-copy limit.");
@@ -514,6 +574,14 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     target={kind,name:kind==="self" ? actor.name : networkName(scene)};
   }
   if (!mechanics.targets.includes(target.kind)) throw Error("Choose a valid target for this NET action.");
+  if (portal && (!target.id || state.unlocked.includes(target.id))) throw Error("Choose a closed NET obstruction.");
+  const targetRun=target.id && runnersFor(scene).find(member=>member.avatarId===target.id && member.id!==run.id);
+  const targetIce=target.kind==="ice" && target.id ? scene.tokens.get(target.id) : undefined;
+  const deployed=targetIce && deployedBy(targetIce);
+  if (profileId==="swarm" && !targetRun) throw Error("Choose a connected runner.");
+  if (profileId==="possessor" && (!(targetRun && target.program || deployed) ||
+    activePossessions(scene,run).some(link=>link.victim===(deployed?.run.id ?? (targetRun && targetRun.id)) &&
+      link.program===(deployed?.item.id ?? target.program?.id)))) throw Error("Choose a rezzed enemy program available to possess.");
   if (activity.id==="virus" && !target.id && !activity.target) throw Error("Choose the Root on the runner's floor.");
   if (target.kind==="ice" && target.id && (target.actor ? get(target.actor,"system.stats.rez.value") : state.iceRez?.[target.id])===0) throw Error("This Black ICE or Demon is already derezzed.");
   if (activity.id==="backdoor" && state.unlocked.includes(target.id!)) throw Error("This Password is already open.");
@@ -537,18 +605,9 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
   const rank=Number(run.demon ? get(actor,"system.stats.interface") : get(role ?? {},"system.rank"));
   if (!Number.isInteger(rank) || rank<1) throw Error("Select a NET role with Interface.");
   const iceBonus=run.demon ? 0 : iceCheckModifier(scene,run,mechanics.check==="programAttack" ? "programAttack" : activity.id);
-  const checkBonuses=run.demon ? 0 : installedPrograms(actor).filter(item=>activeProgram(item,state.programs)).map(item=>{
-    const definition=(activeDefinitions??=netDefinitions("programs")).find(entry=>entry.id===slug(item.name) || entry.name.toLowerCase()===item.name.toLowerCase());
-    const configured=definition?.mechanics?.outcomes.filter(outcome=>outcome.operation==="checkModifier" && outcome.subject===profileId)
-      .reduce((total,outcome)=>total+(Number(outcome.value)||0),0);
-    if (configured===undefined) return 0;
-    const native=Array.from(item.effects ?? []).filter(effect=>!effect.disabled && effect.transfer)
-      .flatMap(effect=>effect.changes).filter(change=>change.key==="bonuses."+profileId)
-      .reduce((total,change)=>total+(Number(change.value)||0),0);
-    return configured-native;
-  }).reduce((total,delta)=>total+delta,0);
+  const checkBonuses=run.demon ? 0 : programCheckAdjustment(actor,profileId,scene,activeDefinitions);
   const mode=isDevice ? "none" : mechanics.check;
-  const cost=mechanics.actionCost;
+  const cost=freeBolt || possession || scrambled ? 0 : mechanics.actionCost;
   if (cost === undefined || !Number.isSafeInteger(cost) || cost<0) throw Error("Set a NET Action cost in the catalog before using this entry.");
   if (mode==="interfaceDV" && target.dv===undefined) throw Error("Set a DV on this object in the architecture editor.");
   const contested=mode==="programAttack" || mode==="interfaceDefense" || mode==="interfacePerception" || mode==="opposedInterface";
@@ -570,8 +629,9 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     verify();
     const terms=[{label:"Interface",value:rank}];
     const ordinaryAttack=mode==="programAttack" && definition.programClass==="Attacker" && target.kind==="netrunner" && !!defender;
-    const programAtk=Number(get(program ?? {},"system.atk") ?? mechanics.attack ?? 0) || 0;
-    const flak=ordinaryAttack && activeDefender(defender,"flak");
+    const attackModifier=resolution?.exchange.attackModifier ?? (freeBolt ? -2 : undefined);
+    const programAtk=attackModifier ?? (Number(get(program ?? {},"system.atk") ?? mechanics.attack ?? 0) || 0);
+    const flak=ordinaryAttack && activeDefender(defender,"flak",effectivePrograms(defender,scene));
     if (mode==="programAttack") terms.push({label:"Program ATK",value:programAtk});
     if (flak && programAtk) terms.push({label:"Flak",value:-programAtk});
     if (checkBonuses) terms.push({label:"Program bonus",value:checkBonuses});
@@ -579,7 +639,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     if (activity.id==="cloak" && !resolution && gear(actor,"swifty") && state.used.swiftyClean) throw Error("Swifty Clean allows one Cloak action per run.");
     let attack:NetRoll|undefined=resolution ? {total:resolution.exchange.attack,breakdown:resolution.exchange.attackBreakdown ?? String(resolution.exchange.attack)}
       : rolling ? await netCheck(terms,options,
-        await nativeNetRoll(actor,activity.id,mode==="programAttack" ? program : undefined,undefined,checkBonuses+iceBonus,options,flak ? programAtk : 0),
+        attackModifier===undefined && !activity.sourceAvatar ? await nativeNetRoll(actor,activity.id,mode==="programAttack" ? program : undefined,undefined,checkBonuses+iceBonus,options,flak ? programAtk : 0) : undefined,
         contested ? definition.name+" · Attack" : definition.name) : undefined;
     if (activity.id==="cloak" && attack && !resolution && gear(actor,"swifty")) {
       const second=await netCheck(terms,options,await nativeNetRoll(actor,activity.id,undefined,undefined,checkBonuses+iceBonus,options),"Swifty Clean");
@@ -599,9 +659,14 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     };
     const newExchange=()=>openExchange(scene,run.id,{
       attack:check ?? 0,attackBreakdown:attack?.breakdown,attackHTML:attack?.html,attackDice:attack?.diceJSON,rollerId:run.userId,
-      activity,turn,title:definition.name,attacker:actor.name,target:target.name,speakerTokenId:run.avatarId,
+      activity,turn,title:definition.name,attacker:actor.name,target:target.name,speakerTokenId:run.avatarId,attackModifier,
       ...(contested ? {defense:{label:ratingLabel,value:rating},automaticDefense} : {single:true}),
     },defender ?? (target.kind==="self" ? actor : undefined));
+    if (freeBolt) state.multishot={turn:nodeTurn(turn),remaining:boltCount-1};
+    if (borrowed && program?.id) {
+      const link=state.swarms?.find(link=>link.controller===run.id && link.victim===borrowed.owner.id && link.turn===nodeTurn(turn));
+      if (link) link.changes[program.id]=activity.id==="activate-program";
+    }
     if (contested && !resolution && !automaticDefense) {
       verify();
       const pending=await newExchange();
@@ -629,7 +694,9 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       defenseRoll.rollerId ??= resolution?.user.id ?? undefined;
       opposed=defenseRoll.total;
     }
-    const hit=!!resolution?.damage || opposed===undefined || check!>opposed;
+    const hit=!!resolution?.damage || opposed===undefined || !!targetIce && isMary(targetIce) || check!>opposed;
+    const reflector=activity.id==="zap" && target.kind==="netrunner" && defender &&
+      (!resolution?.damage || resolution.damage.targetProgram) ? activeReflector(defender,effectivePrograms(defender,scene)) : undefined;
     let damageSpecs=resolution?.damage?.specs ?? mechanics.outcomes.filter(outcome=>
       (!outcome.trigger || outcome.trigger==="success") && outcome.target===target.kind && outcome.value &&
       (outcome.operation==="brainDamage" || outcome.operation==="rezDamage")).map(outcome=>{
@@ -639,8 +706,8 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
         ? String(get(program,"system.damage."+(target.kind==="ice" ? "blackIce" : "standard"))) : undefined;
       const formula=nativeFormula ?? outcome.value!;
       const brain=outcome.operation==="brainDamage";
-      return {formula,label:brain ? "Brain Damage" : "REZ Damage",
-        reduction:0,multiplier:brain ? brainMultiplier(defender) : 1,group:outcome.rollGroup};
+      return {formula,label:brain && !reflector ? "Brain Damage" : "REZ Damage",
+        reduction:0,multiplier:brain && !reflector ? brainMultiplier(defender) : 1,group:outcome.rollGroup};
     });
     let shieldName=resolution?.damage?.shieldName;
     if (hit && !resolution?.damage && damageSpecs.some(spec=>spec.label==="Brain Damage") && defender) {
@@ -649,7 +716,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
         if (shieldName) damageSpecs=damageSpecs.filter(spec=>spec.label!=="Brain Damage");
       }
       if (!shieldName) {
-        const reduction=await brainDamageReduction(defender);
+        const reduction=await brainDamageReduction(defender,effectivePrograms(defender,scene));
         for (const spec of damageSpecs) if (spec.label==="Brain Damage") spec.reduction=reduction;
       }
     }
@@ -659,7 +726,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       verify();
       const pending=resolution?.exchange ?? await newExchange();
       try {
-        await offerDamage(pending,defenseRoll ?? {total:opposed ?? 0,breakdown:""},damageSpecs,run.userId,target.name,target.program?.id ?? undefined,shieldName);
+        await offerDamage(pending,defenseRoll ?? {total:opposed ?? 0,breakdown:""},damageSpecs,run.userId,target.name,(reflector ?? target.program)?.id ?? undefined,shieldName);
         if (!resolution) await saveChecked(scene,sessionUpdate(scene,run,{...state,exchange:pending}));
       } catch (error) {
         if (!resolution) await finishExchange(pending,"cancelled");
@@ -695,20 +762,43 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
       return dice;
     };
     const afterCommit:Array<()=>Promise<string>>=[];
+    const deferBacklash=(apply:()=>Promise<void>)=>afterCommit.push(async()=>{await apply();return "";});
+    if (superballs) {
+      state.programs=state.programs.filter(entry=>entry.id!==superballs.id);
+      messages.push(superballs.name+" allowed an extra Slide and derezzed.");
+    }
     if (hit) {
-      if (activity.id==="activate-program" && program && definition.programClass!=="Attacker") {
+      if (multishot) state.multishot={turn:nodeTurn(turn),remaining:2};
+      const boosters=target.actor && mechanics.outcomes.some(outcome=>outcome.operation==="derezBoosters" || outcome.condition==="noActiveBoosters")
+        ? rezzedBoosters(target.actor) : [];
+      if (activity.id==="activate-program" && program && !possession && (definition.programClass!=="Attacker" || profileId==="possessor")) {
         programChange=true;
-        state.programs.push({id:program.id!});
+        if (!borrowed) state.programs.push({id:program.id!});
         messages.push(program.name+" activated.");
       }
       if (activity.id==="deactivate-program" && program) {
         programChange=false;
-        state.programs=state.programs.filter(entry=>entry.id!==program.id);
+        if (!borrowed) state.programs=state.programs.filter(entry=>entry.id!==program.id);
         messages.push(program.name+" derezzed.");
+      }
+      if (portal && program?.id && target.id && origin) {
+        const allowed=Array.isArray(activity.allowed) ? activity.allowed.filter(id=>typeof id==="string" && scene.tokens.get(id)) : [];
+        (state.portals ??= []).push({owner:borrowed?.owner.id ?? run.id,program:program.id,obstruction:target.id,floor:origin.id,allowed:[...new Set([run.avatarId,...allowed])]});
       }
       for (const outcome of mechanics.outcomes) {
         if (outcome.trigger && outcome.trigger!=="success") continue;
-        if (outcome.operation==="unlock" && target.id) state.unlocked.push(target.id);
+        if (outcome.condition==="noActiveBoosters" && boosters.length) continue;
+        if (outcome.operation==="enableSwarm" && targetRun) {
+          (state.swarms ??= []).push({controller:run.id,victim:targetRun.id,turn:nodeTurn(turn),changes:{},
+            lockRound:linkedCombat ? (linkedCombat.round ?? 0)+Number(linkedCombat.turns.indexOf(linkedCombat.combatants.get(targetRun.combatantId ?? "")!)<=(linkedCombat.turn ?? 0)) : undefined});
+          secondaryEffects.push("The target's deck is available for the rest of this turn.");
+        } else if (outcome.operation==="possessProgram" && program?.id) {
+          const victim=deployed?.run ?? targetRun;
+          const item=deployed?.item ?? target.program;
+          if (!victim || !item?.id) throw Error("The target program is no longer available.");
+          (state.possessions ??= []).push({controller:run.id,victim:victim.id,possessor:program.id,program:item.id});
+          secondaryEffects.push("Program possessed. Select its new target from the NET menu.");
+        } else if (outcome.operation==="unlock" && target.id) state.unlocked.push(target.id);
         else if (outcome.operation==="identifyFile" && target.id) {
           if (activity.id==="eye-dee" && target.kind==="file") identifiedPage=target.journalPageUuid;
           if (!state.identified.includes(target.id)) state.identified.push(target.id);
@@ -747,7 +837,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
             const uuid=linksFor(scene)?.architectureUuid;
             if (uuid) discovery=discoveryPage(uuid,check);
             if (discovery) state.discoveryPageUuid=discovery.uuid;
-            (state.pendingScouts??=[]).push({key,messageId:key,originId:origin.id,raw:floors});
+            (state.pendingScouts??=[]).push({key,messageId:key,originId:origin.id,raw:floors,total:check});
             continue;
           }
           state.scoutedFloors=Array.from(new Set([...(state.scoutedFloors ?? []),...floors]));
@@ -768,13 +858,14 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
           const recorded=stored;
           const amount=Math.max(0,recorded.total);
           damageRolls.push(recorded);
-          if (target.program && outcome.operation==="rezDamage") {
-            const previous=Number(get(target.program,"system.rez.value"));
+          const recipient=outcome.operation==="rezDamage" ? target.program : reflector;
+          if (recipient) {
+            const previous=Number(get(recipient,"system.rez.value"));
             const before=Math.max(0,previous-programDamage);
             programDamage+=amount;
             const remaining=Math.max(0,previous-programDamage);
-            if (before>0) secondaryEffects.push(target.program.name+" lost "+(before-remaining)+" REZ.");
-            if (before>0 && remaining===0) secondaryEffects.push(target.program.name+" derezzed.");
+            if (before>0) secondaryEffects.push(recipient.name+" lost "+(before-remaining)+" REZ.");
+            if (before>0 && remaining===0) secondaryEffects.push(recipient.name+" derezzed.");
             continue;
           }
           const path=outcome.operation==="brainDamage" ? runnerHpPath : "system.stats.rez.value";
@@ -783,16 +874,20 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
             original[path]=get(target.actor,path);
             update[path]=Math.max(0,current-Math.max(0,amount-reduction)*(spec.multiplier ?? 1));
             secondaryEffects.push(target.name+" lost "+(current-Number(update[path]))+(brain ? " HP." : " REZ."));
+            if (!brain && current>0 && update[path]===0 && targetIce && isMary(targetIce))
+              afterCommit.push(()=>maryDetonation(targetIce,programActor,program,activity.id==="zap"));
           } else if (target.id && target.kind==="ice" && Number.isFinite(current)) {
             const left=Math.max(0,current-amount);
             (state.iceRez ??= {})[target.id]=left;
             secondaryEffects.push(target.name+" lost "+(current-left)+" REZ.");
           } else secondaryEffects.push("GM must apply "+spec.label+" to "+target.name+".");
-        } else if (["statModifier","actionModifier","restrictMovement","restrictExit","unsafeExit","ignite","destroyProgram","evadeICE","installVirus"].includes(outcome.operation)) {
+        } else if (outcome.operation==="derezBoosters" && outcome.target===target.kind && target.actor) {
+          afterCommit.push(()=>derezBoosters(target.actor!,boosters));
+        } else if (["statModifier","actionModifier","restrictMovement","restrictExit","restrictSlide","restrictIcePrograms","randomizeProgram","unsafeExit","ignite","destroyProgram","evadeICE","installVirus"].includes(outcome.operation)) {
           if (outcome.target!==target.kind) continue;
           const value=outcome.value ? (await roll(outcome.value,outcome.rollGroup)).total! : 0;
           const time=outcome.time ? (await roll(outcome.time,outcome.rollGroup && outcome.rollGroup+"-duration")).total! : 0;
-          effects.push({outcome,value,time});
+          effects.push({outcome:outcome.condition==="noActiveBoosters" ? {...outcome,condition:undefined} : outcome,value,time});
         }
       }
       // The catalog describes the rule. Resolved checks already report the actual effects.
@@ -845,14 +940,21 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     state.status=[...messages,...secondaryEffects].join(" ");
     if (resolution) state.exchange=null;
     verify();
-    const previousRez=target.program && get(target.program,"system.rez.value");
-    if (program && programChange!==undefined) await changeProgram(actor,program,programChange,scene.tokens.get(run.avatarId));
-    if (target.actor && target.program && programDamage) await nativeRezDamage(target.actor,target.program,programDamage);
+    const damagedProgram=reflector ?? target.program;
+    if (resolution?.damage?.targetProgram && resolution.damage.targetProgram!==damagedProgram?.id)
+      throw Error("The program that intercepted this attack is no longer active.");
+    const previousRez=damagedProgram && get(damagedProgram,"system.rez.value");
+    const superballsRez=superballs && get(superballs,"system.rez.value");
+    if (program && programChange!==undefined)
+      await changeProgram(programActor,program,programChange,scene.tokens.get(run.avatarId),{disguise:activity.disguise,deferBacklash});
+    if (target.actor && damagedProgram && programDamage)
+      await nativeRezDamage(programOwner(target.actor,damagedProgram),damagedProgram,programDamage,false,deferBacklash);
     if (target.actor && Object.keys(update).length) await saveChecked(target.actor,update);
     let effectIds:string[]=[];
     const wallUpdates=state.unlocked.length!==(run.session?.unlocked.length ?? 0) ? passageMovementUpdates(scene,state.unlocked) : [];
     const previousMovement=wallUpdates.map(({_id})=>({_id,move:scene.walls.get(_id)!.move}));
     try {
+      if (superballs) await changeProgram(programOwner(actor,superballs),superballs,false);
       if (effectActor && planned?.data.length) {
         const created=await effectActor.createEmbeddedDocuments("ActiveEffect",planned.data);
         effectIds=created.map(effect=>effect.id!);
@@ -864,15 +966,19 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     } catch (error) {
       if (previousMovement.length) await scene.updateEmbeddedDocuments("Wall",previousMovement);
       if (effectIds.length) await effectActor!.deleteEmbeddedDocuments("ActiveEffect",effectIds);
+      if (superballs && !activeProgram(superballs)) await superballs.update({"system.isRezzed":true,"system.rez.value":superballsRez} as Record<string,unknown>);
       if (target.actor && Object.keys(original).length) await target.actor.update(original);
-      if (program && programChange!==undefined) await changeProgram(actor,program,!programChange,scene.tokens.get(run.avatarId));
-      if (target.program && programDamage) await target.program.update({"system.rez.value":previousRez,"system.isRezzed":true} as Record<string,unknown>);
+      if (program && programChange!==undefined) await changeProgram(programActor,program,!programChange,scene.tokens.get(run.avatarId),{jackingOut:true});
+      if (damagedProgram && programDamage) await damagedProgram.update({"system.rez.value":previousRez,"system.isRezzed":true} as Record<string,unknown>);
       throw error;
     }
     await revealAfterCommit(hit && activity.id==="control" && !isDevice);
     // Commit the exchange before revealing devices or applying irreversible effects.
     for (const apply of afterCommit) {
-      try { secondaryEffects.push(await apply()); }
+      try {
+        const detail=await apply();
+        if (detail) secondaryEffects.push(detail);
+      }
       catch (error) {
         console.error(error);
         secondaryEffects.push("GM must check the secondary effect of "+definition.name+".");

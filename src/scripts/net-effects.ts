@@ -6,11 +6,18 @@ type EvaluatedOutcome = { outcome: Outcome; value: number; time: number };
 type Turn = { combatId: string; round: number; turn: number; combatantId?: string };
 type Timing = { untilTime?: number; untilTurn?: Turn };
 type ActionModifier = { amount: number; minimum: number };
+type Restriction = "restrictMovement" | "restrictExit" | "restrictSlide" | "restrictIcePrograms" | "randomizeProgram";
+const restrictionLabels: Record<Restriction,string> = {
+  restrictMovement:"Cannot advance deeper into the NET", restrictExit:"Cannot safely jack out",
+  restrictSlide:"Cannot Slide", restrictIcePrograms:"Cannot activate or derez Black ICE Programs",
+  randomizeProgram:"Program activations are randomized",
+};
 type EffectRules = Timing & {
   restrictMovement?: boolean;
   restrictExit?: boolean;
   actions?: ActionModifier;
   additionalActions?: ActionModifier[];
+  onTurn?: Partial<Record<Restriction,true>>;
 };
 declare global {
   interface FlagConfig {
@@ -67,12 +74,12 @@ export function planNetEffects(actor: Actor, name: string, outcomes: EvaluatedOu
       if (rules.actions) (rules.additionalActions ??= []).push(modifier);
       else rules.actions = modifier;
       labels.push(signed(value) + " NET Actions next turn" + (minimum == null ? "" : " (minimum " + minimum + ")"));
-    } else if (operation === "restrictMovement") {
-      rules.restrictMovement = true;
-      labels.push("Cannot advance deeper into the NET");
-    } else if (operation === "restrictExit") {
-      rules.restrictExit = true;
-      labels.push("Cannot safely jack out");
+    } else if (operation === "restrictMovement" || operation === "restrictExit" || operation === "restrictSlide" || operation === "restrictIcePrograms" || operation === "randomizeProgram") {
+      if (outcome.onlyOnTurn || operation === "restrictSlide" || operation === "restrictIcePrograms" || operation === "randomizeProgram") {
+        if (!expiration.untilTurn?.combatantId) continue;
+        (rules.onTurn ??= {})[operation] = true;
+      } else rules[operation] = true;
+      labels.push(restrictionLabels[operation]);
     } else continue;
     if (expiration.untilTime !== undefined) draft.duration = {startTime: (game.time?.worldTime ?? 0), seconds: time * 3600};
     drafts.set(key, draft);
@@ -111,8 +118,13 @@ function rulesFor(actor: Actor | null | undefined) {
   });
 }
 
-export function netRestricted(actor: Actor, operation: "restrictMovement" | "restrictExit") {
-  return rulesFor(actor).some(rule => rule[operation]);
+export function netRestricted(actor: Actor, operation: Restriction) {
+  return rulesFor(actor).some(rule => {
+    if ((operation==="restrictMovement" || operation==="restrictExit") && rule[operation]) return true;
+    const next = rule.onTurn?.[operation] && rule.untilTurn;
+    const combat = next && game.combats?.get(next.combatId);
+    return !!(next && combat?.started && combat.round===next.round && combat.combatant?.id===next.combatantId);
+  });
 }
 
 export function adjustedActions(actor: Actor | null | undefined, combat: Combat, row: Combatant, total: number) {

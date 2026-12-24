@@ -14,9 +14,10 @@ import { demonRun, demonId, dormantPath, dormantShared, memberOf, nodeTurn, owne
 import { applyMeatspaceBlindness, clearMeatspaceBlindness, hasVirtuality } from "./meatspace-blindness.js";
 import { adjustedActions, netRestricted } from "./net-effects.js";
 import { finishExchange } from "./net-exchange.js";
-import { activeProgram, changeProgram, installedPrograms, promptInterfaceRoll, rollInterfaceAbility } from "./native-net.js";
+import { activeProgram, changeProgram, installedPrograms, nativeProgramClass, promptInterfaceRoll, rollInterfaceAbility } from "./native-net.js";
 import { controlDeviceUuidSync, revealPathfinder } from "./net-session.js";
-import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, hasNetPassages, linkedDeviceNodes, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, revealedNetFloors, roomAt, tileFloor, tokenRoom } from "./net-session.js";
+import { activityNeedsRoll, adjacentRooms, avatarRoom, enteredNetFloors, floorPasswords, freshState, hasNetPassages, linkedDeviceNodes, mapFor, netMoveBlock, netPassage, netRevealUpdate, passageMovementUpdates, planActivity, portalPassage, revealedNetFloors, roomAt, tileFloor, tokenRoom, trappedByPortal } from "./net-session.js";
+import {activePossessions,expireSwarm,netRunnerActor,portalOpen,programPossessed,settlePossessions} from "./progmas.js";
 import { netRollOptions, withNetLuck, rollNetInitiative } from "./net-roll.js";
 import {automaticDemon, demonInitiativeBase, enlistBody, enlistNetDemons, preserveInitiativeTurn} from "./jack-initiative.js";
 import { isStealthed, netBonus, postStealthCheck, stealthEntry } from "./net-stealth.js";
@@ -38,7 +39,7 @@ declare module "fvtt-types/configuration" {
 
 declare global {
   interface FlagConfig {
-    Token: {"pneuma-nettools": Partial<import("./netarch/data.js").APData> & {runId?: string; bodyUuid?: string; visitedFloors?: string[]; stealthUserId?:string}};
+    Token: {"pneuma-nettools": Partial<import("./netarch/data.js").APData> & {runId?: string; bodyUuid?: string; visitedFloors?: string[]; stealthUserId?:string; typhoidMary?:boolean}};
   }
 }
 
@@ -268,7 +269,7 @@ function floorChangeBlock(scene:Scene,run:NetRun,floorId?:string) {
   if (!run.combatantId || encounter.combatant?.id!==run.combatantId) return "Wait for the runner's turn.";
 }
 
-function turnKey(combat: Combat | undefined) {
+export function turnKey(combat: Combat | undefined) {
   return combat ? [combat.id, combat.round, combat.turn, combat.combatant?.id].join("/") : "";
 }
 
@@ -701,6 +702,7 @@ async function saveRunnerExit(scene:Scene,run:NetRun,changes:Record<string,unkno
 }
 
 async function leaveRun(scene:Scene,run:NetRun,safe=false,closing=false) {
+  await settlePossessions(scene,run);
   if (!run.resident) {
     const others=runnersFor(scene).filter(member=>member.id!==run.id);
     if (others.length && others.every(member=>member.resident)) {
@@ -738,7 +740,9 @@ async function leaveRun(scene:Scene,run:NetRun,safe=false,closing=false) {
   const actor=body?.actor;
   if (actor && !run.resident) {
     for (const program of installedPrograms(actor)) {
-      if (run.session?.programs.some(row=>row.id===program.id) && activeProgram(program)) await changeProgram(actor,program,false);
+      const activatedHere=run.session?.programs.some(row=>row.id===program.id) ||
+        run.session?.swarms?.some(link=>link.victim===run.id && program.id && link.changes[program.id]);
+      if (activatedHere && activeProgram(program)) await changeProgram(actor,program,false,undefined,{jackingOut:true});
     }
   }
   if(actor && !run.resident)await finishGear(actor,run,safe);
@@ -1094,6 +1098,7 @@ async function processCommand(command: Command, user: User) {
     if (run.session?.exchange) throw Error("Resolve the pending NET attack first.");
     if (pendingIce(scene,run)) throw Error(pendingIceMessage);
     if (netRestricted(body.actor,"restrictExit")) throw Error("An active NET effect blocks safe jack-out.");
+    if (trappedByPortal(scene,run)) return startUnsafeExit(scene,run,"A closed Portal trapped the runner behind a NET obstruction.");
     const combat=verifyTurn(scene,run,command);
     const row=combat && runnerCombatant(combat,run);
     return spend(row ? combat : undefined,row,body.actor,()=>leaveRun(scene,run,true));
@@ -1139,9 +1144,59 @@ async function processCommand(command: Command, user: User) {
       return combatTools.api.reserveControlledHazardAttack(device,activate);
     }
     await expireEntry(scene,run);
+    if (combat) {
+      const swarms=await expireSwarm(scene,run,combat);
+      if (swarms && run.session) run.session.swarms=swarms;
+    }
+    if (command.activity.id==="finish-multishot") {
+      if (run.session?.multishot?.turn!==nodeTurn(command.turnKey)) throw Error("Multishot is no longer active.");
+      const session={...run.session,multishot:{turn:nodeTurn(command.turnKey),remaining:0}};
+      return saveChecked(scene,sessionUpdate(scene,run,session));
+    }
+    if (command.activity.id==="scramble") {
+      const actor=body.actor;
+      const turn=nodeTurn(command.turnKey);
+      const session=run.session ?? freshState();
+      if (!netRestricted(actor,"randomizeProgram") || session.scrambled?.turn===turn ||
+          combat && (combat.combatant?.id!==row?.id || actionBudget(scene,run).remaining<1))
+        throw Error("Random program activation is unavailable.");
+      const choices=installedPrograms(actor).filter(item=>item.id);
+      const random=choices[Math.floor(Math.random()*choices.length)];
+      if (!random?.id) throw Error("The cyberdeck has no installed programs.");
+      if (activeProgram(random) || programActivationBlock(scene,run,random.id)) {
+        await spend(combat,row,actor,async()=>{
+          if (activeProgram(random) && !programPossessed(scene,run,random)) await changeProgram(actor,random,false);
+          await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:[run.userId],
+            content:"<p>The randomly selected program was deactivated.</p>"});
+        });
+        return;
+      }
+      await spend(combat,row,actor,async()=>{
+        await saveChecked(scene,sessionUpdate(scene,run,{...session,scrambled:{turn,programId:random.id!}}));
+        const detail=document.createElement("p");
+        detail.textContent="Random activation: "+random.name+". Select its action from the NET menu.";
+        await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:[run.userId],content:detail.outerHTML}).catch(console.error);
+      });
+      return;
+    }
+    if(command.activity.id==="redirect-possession"){
+      const {sourceAvatar,program,target}=command.activity;
+      const members=runnersFor(scene);
+      const victim=members.find(member=>member.avatarId===sourceAvatar);
+      const recipient=members.find(member=>member.avatarId===(target ?? run.avatarId) && !member.exiting);
+      const link=activePossessions(scene,run).find(link=>link.controller===run.id && link.victim===victim?.id && link.program===program);
+      const item=victim && installedPrograms(netRunnerActor(scene,victim)).find(item=>item.id===program && activeProgram(item));
+      if (!run.session || !victim || !recipient || !link || link.recipient || !item ||
+          !avatarRoom(scene,run) || avatarRoom(scene,recipient)?.id!==avatarRoom(scene,run)?.id ||
+          combat && combat.combatant?.id!==row?.id) throw Error("Choose a target on your floor for the possessed program.");
+      if (nativeProgramClass(item)==="Black ICE") await directIce(scene,victim,item,recipient.avatarId,run);
+      const possessions=run.session.possessions!.map(entry=>entry.controller===link.controller && entry.possessor===link.possessor ?
+        {...entry,recipient:recipient.id} : entry);
+      return saveChecked(scene,sessionUpdate(scene,run,{...run.session,possessions}));
+    }
     if(command.activity.id==="direct-ice"){
       const item=installedPrograms(body.actor).find(p=>p.id===command.activity?.program);
-      if(!item || !command.activity.target || combat && (!row||combat.combatant?.id!==row.id))throw Error("Direct your active Black ICE on your turn.");
+      if(!item || !command.activity.target || programPossessed(scene,run,item) || combat && (!row||combat.combatant?.id!==row.id))throw Error("Direct your own active Black ICE on your turn.");
       return directIce(scene,run,item,command.activity.target);
     }
     if (command.activity.id==="virus") {
@@ -1168,7 +1223,8 @@ async function processCommand(command: Command, user: User) {
     },undefined,command.rollOptions);
     verifyTurn(scene,run,command);
     const hidden=isStealthed(scene,run);
-    const programId=command.activity.id==="activate-program" ? command.activity.program : undefined;
+    const programId=command.activity.id==="activate-program" && command.activity.program ?
+      (command.activity.sourceAvatar ? command.activity.sourceAvatar+"/" : "")+command.activity.program : undefined;
     await spend<void|string>(combat,row,body.actor,plan.apply,plan.cost,programId);
     const revealed=hidden && !isStealthed(scene,run);
     const avatar=scene.tokens.get(run.avatarId);
@@ -1266,7 +1322,7 @@ export async function respondToNetAttack(scene:Scene,runId:string,messageId:stri
   const title=subject==="cloak" ? "Evade Black ICE" : subject==="speed" ? "Black ICE Speed Check" : "NET Defense";
   const rollOptions=!cancel && defender instanceof Actor && defender.testUserPermission(game.user!,"OWNER")
     ? await promptInterfaceRoll(defender,title,{defense:exchange?.defense,
-      bonus:subject ? {label:subject==="cloak" ? "Cloak bonus" : "Speed bonus",value:netBonus(defender,subject)} : undefined})
+      bonus:subject ? {label:subject==="cloak" ? "Cloak bonus" : "Speed bonus",value:netBonus(defender,subject,scene)} : undefined})
     : undefined;
   if (rollOptions===null) return false as const;
   return sendCommand({sceneId:scene.id!,runId,messageId,action:cancel ? "cancelExchange" : "defend",
@@ -1327,16 +1383,21 @@ export async function runActivity(scene:Scene,activity:NonNullable<Command["acti
   if (!run || !canActForRunner(run,game.user,runId===run.id)) throw Error("Only the connected runner can use this menu.");
   const turn=turnKey(activeCombat(scene,run.combatId));
   const actor=bodyFor(scene,run.bodyUuid)?.actor;
-  const program=activity.program ? installedPrograms(actor).find(item=>item.id===activity.program) : undefined;
+  if (activity.id==="activate-program" && actor && netRestricted(actor,"randomizeProgram") && run.session?.scrambled?.turn!==nodeTurn(turn))
+    activity={id:"scramble"};
+  const owner=activity.sourceAvatar ? runnersFor(scene).find(member=>member.avatarId===activity.sourceAvatar) : undefined;
+  const program=activity.program ? installedPrograms(owner ? netRunnerActor(scene,owner) : actor).find(item=>item.id===activity.program) : undefined;
   if (activity.id==="activate-program" && program?.id) {
-    const blocked=programActivationBlock(scene,run,program.id);
+    const blocked=programActivationBlock(scene,run,(activity.sourceAvatar ? activity.sourceAvatar+"/" : "")+program.id);
     if (blocked) throw Error(blocked);
   }
   const virus=activity.id==="virus";
   if (virus && run.virus?.lastRound===roundKey(activeCombat(scene,run.combatId))) throw Error("Virus already attempted this round.");
   if (virus && run.virus && !run.virus.dv) throw Error("Virus installation advances automatically at Root.");
-  const rollOptions=actor && (virus ? !!run.virus?.dv : activityNeedsRoll(actor,activity,run))
-    ? await promptInterfaceRoll(actor,virus ? "Virus · Interface DV "+run.virus?.dv : program?.name ?? "NET Check",{action:activity.id,program}) : undefined;
+  const special=["finish-multishot","scramble","redirect-possession"].includes(activity.id);
+  const rollOptions=actor && !special && (virus ? !!run.virus?.dv : activity.sourceAvatar ? !!program && nativeProgramClass(program)==="Attacker" : activityNeedsRoll(actor,activity,run))
+    ? await promptInterfaceRoll(actor,virus ? "Virus · Interface DV "+run.virus?.dv : program?.name ?? "NET Check",
+      {action:activity.id,program:activity.sourceAvatar ? undefined : program}) : undefined;
   if (rollOptions===null) return;
   return sendCommand({sceneId:scene.id!,action:"act",activity,runId:run.id,
     rollOptions,turnKey:turn,bodyUuid:null,accessPointUuid:null,total:null});
@@ -1359,7 +1420,7 @@ export async function runCommand(scene: Scene, action: Command["action"], body?:
   const combat = actingRun ? activeCombat(scene, actingRun.combatId) : meatspaceCombat(scene);
   const command: Command = {sceneId: scene.id!, action, runId: run?.id ?? null, turnKey: turnKey(combat),
     bodyUuid: body?.uuid ?? null, accessPointUuid: accessPoint?.uuid ?? null, total: null};
-  if (action==="unsafeOut" && !await confirmAction("Unsafe Jack Out?",
+  if ((action==="unsafeOut" || action==="out" && run && trappedByPortal(scene,run)) && !await confirmAction("Unsafe Jack Out?",
     run && protectedExit(bodyFor(scene,run.bodyUuid)?.actor)
       ? "<p>Your Kirama deck protects this exit. Disconnect without spending a NET Action?</p>" :
     "<p>Every surviving Black ICE you encountered will apply its effect before you disconnect. This costs no NET Actions.</p>","Unsafe Jack Out")) return false as const;
@@ -1437,6 +1498,18 @@ function disconnectDisabledDeck(item?:Item) {
 }
 
 export function registerRun() {
+  Hooks.on("updateCombat",(combat,changes)=>{
+    if (!game.user?.isActiveGM || changes.round===undefined && changes.turn===undefined) return;
+    for (const scene of combatScenes(combat.id)) {
+      const run=runnersFor(scene).find(member=>member.combatantId===combat.combatant?.id && member.combatId===combat.id);
+      if (!run?.session?.swarms?.some(link=>link.victim===run.id && !link.cleaned)) continue;
+      void onGMQueue(async()=>{
+        if (combat.combatant?.id!==run.combatantId) return;
+        const current=runnersFor(scene).find(member=>member.id===run.id);
+        if (current) await expireSwarm(scene,current,combat);
+      },sceneResources(scene)).catch(console.error);
+    }
+  });
   const registerResidents=(scene:Scene)=>{
     if (!game.user?.isActiveGM || !linksFor(scene) || !ownerActorIds(scene).length) return;
     void onGMQueue(()=>attachResidents(scene),sceneResources(scene)).catch(console.error);
@@ -1545,10 +1618,18 @@ function ownerPassageEdge(
     const token=this.config.source?.object?.document;
     const scene=token?.parent;
     const wall=edge.object?.document;
+    const passage=wall && netPassage(wall);
     if (scene && token.id && wall && wall.parent===scene &&
       (netPassage(wall) || (wall.id && foundry.utils.getProperty(scene,path+".obstacle.doorId")===wall.id)) &&
       (isResidentToken(scene,token) || partyFor(scene)?.members.some(m=>m.netOwner && m.avatarId===token.id)))
       return false;
+    if (scene && token.id && passage && wall?.parent===scene) {
+      const virtual=runnersFor(scene).find(member=>member.avatarId===token.id);
+      if (virtual && (virtual.session?.portals ?? []).some(portal=>portal.floor===passage.source) &&
+          portalPassage(scene,virtual,passage.source)) return false;
+      if (!virtual && runnersFor(scene).some(member=>(member.session?.portals ?? [])
+        .some(portal=>portal.floor===passage.source && portalOpen(scene,portal,token.id!)))) return false;
+    }
   }
   return wrapped(edge,...args);
 }
@@ -1564,6 +1645,10 @@ export function registerNetMovementRestriction() {
     const origin=tokenRoom(scene,token,movement.origin);
     const rooms=[...movement.pending.waypoints,movement.destination].map(point=>tokenRoom(scene,token,point));
     const crossing=rooms.some(room=>room?.id!==origin?.id);
+    if (origin?.parentId && rooms.some(room=>room?.id===origin.parentId) && trappedByPortal(scene,run,origin.parentId)) {
+      ui.notifications?.warn("The Portal closed. This NET obstruction blocks your return.");
+      return false;
+    }
     const blocked=crossing && (floorChangeBlock(scene,run,origin?.id) ?? restrictedFloorPath(scene,run,[origin,...rooms]));
     if (blocked) {
       ui.notifications?.warn(blocked);
@@ -1584,6 +1669,10 @@ export function registerNetMovementRestriction() {
     const crossing=destination?.id!==origin?.id ? floorChangeBlock(scene,run,origin?.id) ?? restrictedFloorPath(scene,run,[origin,destination]) : undefined;
     if (crossing) {
       ui.notifications?.warn(crossing);
+      return false;
+    }
+    if (destination && destination.id===origin?.parentId && trappedByPortal(scene,run,destination.id)) {
+      ui.notifications?.warn("The Portal closed. This NET obstruction blocks your return.");
       return false;
     }
     if (game.user?.isGM || (changes.x===undefined && changes.y===undefined)) return;

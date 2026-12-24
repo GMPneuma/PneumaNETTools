@@ -1,4 +1,5 @@
 import { createNativeInterface, netRollOptions, rollOptionTerms, type NativeCheckRoll, type NetRollOptions, type RollTerm } from "./net-roll.js";
+import {saveChecked} from "./persistence.js";
 
 const get = (document:object,path:string) => foundry.utils.getProperty(document,path);
 type NativeRoll = NativeCheckRoll;
@@ -53,11 +54,40 @@ export function installedPrograms(actor:Actor | null | undefined) {
   return equippedDeck(actor)?.getInstalledItems?.("program") ?? [];
 }
 
-export async function destroyInstalledProgram(actor:Actor,program:Item) {
+export function rezzedBoosters(actor:Actor) {
+  return installedPrograms(actor).filter(item=>nativeProgramClass(item)==="Booster" && activeProgram(item));
+}
+
+export async function derezBoosters(actor:Actor, boosters=rezzedBoosters(actor)) {
+  for (const item of boosters) await changeProgram(actor,item,false);
+  return boosters.length ? "Derezzed "+boosters.map(item=>item.name).join(", ")+"." : "No active Boosters.";
+}
+
+export function isSuperballs(item:Item) {
+  return nativeProgramClass(item)==="Booster" && item.name.trim().toLowerCase()==="superballs";
+}
+export function activeReflector(actor:Actor,programs=installedPrograms(actor).filter(item=>activeProgram(item))) {
+  return programs.find(isReflector);
+}
+
+function isReflector(item:Item) {
+  return nativeProgramClass(item)==="Defender" && item.name.trim().toLowerCase()==="reflector";
+}
+
+async function reflectorBacklash(actor:Actor) {
+  const hp=Number(get(actor,runnerHpPath));
+  if (!Number.isFinite(hp)) throw Error("Reflector derezzed. Its owner must take 2d6 direct HP damage.");
+  const roll=await new Roll("2d6").evaluate();
+  const damage=Math.min(hp,Math.max(0,roll.total ?? 0));
+  await saveChecked(actor,{[runnerHpPath]:hp-damage});
+  await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),content:"<strong>Reflector backlash</strong><p>"+damage+" direct HP damage.</p>"}).catch(console.error);
+}
+
+export async function destroyInstalledProgram(actor:Actor,program:Item,jackingOut=false) {
   const deck=equippedDeck(actor);
   const {saveDestroyed,queueArmor}=await import("./deck-recovery.js");
   await saveDestroyed(actor,program);
-  if (activeProgram(program)) {await queueArmor(actor,program);await changeProgram(actor,program,false);}
+  if (activeProgram(program)) {await queueArmor(actor,program);await changeProgram(actor,program,false,undefined,{jackingOut});}
   if (deck?.uninstallItems) await deck.uninstallItems([program]);
   await program.delete();
 }
@@ -88,16 +118,16 @@ function isDefender(item:Item,kind:keyof typeof defenderSources) {
     get(item,"_stats.compendiumSource")==="Compendium.cyberpunk-red-core.core_programs.Item."+defenderSources[kind]);
 }
 
-export function activeDefender(actor:Actor,kind:"flak"|"shield") {
-  return installedPrograms(actor).find(item=>activeProgram(item) && isDefender(item,kind));
+export function activeDefender(actor:Actor,kind:"flak"|"shield",programs=installedPrograms(actor).filter(item=>activeProgram(item))) {
+  return programs.find(item=>isDefender(item,kind));
 }
 
 export const runnerHpPath="system.derivedStats.hp.value";
 
-export async function brainDamageReduction(actor:Actor) {
+export async function brainDamageReduction(actor:Actor,programs=installedPrograms(actor).filter(item=>activeProgram(item))) {
   let total=Number(get(actor,"bonuses.brainDamageReduction")) || 0;
-  const programs=installedPrograms(actor).filter(item=>activeProgram(item));
-  if (!programs.length) return Math.max(0,total);
+  const owned=installedPrograms(actor).filter(item=>activeProgram(item));
+  if (!programs.length && !owned.length) return Math.max(0,total);
   const definitions=(await import("./reference-settings.js")).netDefinitions("programs");
   let armorApplied=false;
   for (const program of programs) {
@@ -109,28 +139,38 @@ export async function brainDamageReduction(actor:Actor) {
     if (!values?.length) continue;
     if (armor) armorApplied=true;
     for (const value of values) total+=Number.isFinite(Number(value)) ? Number(value) : (await new Roll(value).evaluate()).total!;
+  }
+  for (const program of owned) {
+    const definition=definitions.find(entry=>isDefender(program,"armor") ? entry.id==="armor" : entry.name.toLowerCase()===program.name.toLowerCase());
+    if (!isDefender(program,"armor") && !definition?.mechanics?.outcomes.some(outcome=>outcome.operation==="brainReduction")) continue;
     for (const effect of program.effects ?? []) if (effect.transfer && !effect.disabled && !effect.isSuppressed)
       for (const change of effect.changes) if (change.key==="bonuses.brainDamageReduction") total-=Number(change.value)||0;
   }
   return Math.max(0,total);
 }
 
-async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
+async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument,disguise?:string) {
   const scene=avatar.parent!;
   const {catalogActor,isIceEntry,objectCatalog,playerIceArtwork}=await import("./architecture-catalog.js");
   const {roomAt,tokenRoom}=await import("./net-session.js");
   const normalize=(name:string)=>name.trim().toLowerCase().replace(/\.+$/,"");
   const name=normalize(program.name);
   const entries=objectCatalog();
-  const actorSource=blackIceActorSource(program);
+  const source=blackIceActorSource(program);
+  const mary=source==="ice-typhoid-mary" || name==="typhoid mary";
+  const actorSource=mary ? disguise : source;
   const entry=entries.find(row=>row.id===(actorSource ?? "ice-"+name)) ??
     (!actorSource ? entries.find(row=>isIceEntry(row) && normalize(row.label)===name) : undefined);
+  if (mary && (!entry || !isIceEntry(entry) || ["blackice","ice-typhoid-mary"].includes(entry.id) || !disguise))
+    throw Error("Choose another configured Black ICE as Typhoid Mary's disguise.");
   const template=(entry && catalogActor(entry)) ??
     (!actorSource ? game.actors?.find(actor=>String(actor.type)==="blackIce" && normalize(actor.name)===name) : undefined);
   if (actorSource && !template)
     throw Error("Assign a Black ICE actor for "+program.name+" in NET Catalog → NET Objects.");
   const liveStats=actorSource && template
     ? (await import("./black-ice-programs.js")).readIceActorStats(template,actorSource) : undefined;
+  if (mary && !liveStats) throw Error("The disguise requires a configured Black ICE actor.");
+  if (mary && liveStats) liveStats.stats.rez={max:1,value:1};
   const system=game.system?.id ?? "cyberpunk-red-core";
   const flag="flags."+system;
   const {x,y,elevation}=avatar._source;
@@ -147,11 +187,12 @@ async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
       const stats=liveStats?.stats ?? Object.fromEntries(["per","spd","atk","def","rez"].map(key=>[key,get(program,"system."+key)])
         .filter(([,value])=>value!==undefined));
       [token]=await scene.createEmbeddedDocuments("Token",[{
-        ...placement,name:program.name,actorId:template.id,actorLink:false,width:1,height:1,hidden:false,
+        ...placement,name:mary ? entry!.label : program.name,actorId:template.id,actorLink:false,width:1,height:1,hidden:false,
         disposition:avatar.disposition,sight:{enabled:false},
         texture:{src:playerIceArtwork(actorSource?.slice(4) ?? program.name,template.id) || template.prototypeToken.texture.src || template.img},
-        flags:{[system]:{netrunnerTokenId:avatar.id,sourceCyberdeckId:deck.id,programUUID:program.uuid,sceneId:scene.id}},
-        delta:{system:{stats,class:liveStats?.subtype ?? get(program,"system.blackIceType"),
+        flags:{[system]:{netrunnerTokenId:avatar.id,sourceCyberdeckId:deck.id,programUUID:program.uuid,sceneId:scene.id},
+          ...(mary ? {"pneuma-nettools":{typhoidMary:true}} : {})},
+        delta:{system:{stats,class:mary ? "antipersonnel" : liveStats?.subtype ?? get(program,"system.blackIceType"),
           notes:liveStats ? get(template,"system.notes") : get(program,"system.description.value")}},
       }]);
     } else {
@@ -169,7 +210,7 @@ async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
     if (!token?.id || !token.actor) throw Error("Could not spawn "+program.name+" on this NET floor.");
     const programStats=liveStats ? {
       ...Object.fromEntries(Object.entries(liveStats.stats).map(([key,value])=>["system."+key,value])),
-      "system.blackIceType":liveStats.subtype,"system.damage":liveStats.damage,
+      "system.blackIceType":mary ? "antipersonnel" : liveStats.subtype,"system.damage":mary ? {standard:"",blackIce:""} : liveStats.damage,
     } : {};
     await program.update({...programStats,"system.isRezzed":true,[flag+".biTokenId"]:token.id,[flag+".sceneId"]:scene.id} as Record<string,unknown>);
     if (!activeProgram(program) || get(program,flag+".biTokenId")!==token.id)
@@ -183,11 +224,15 @@ async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument) {
   }
 }
 
-export async function changeProgram(actor:Actor,program:Item,activate:boolean,avatar?:TokenDocument) {
+type DeferBacklash=(apply:()=>Promise<void>)=>void;
+
+export async function changeProgram(actor:Actor,program:Item,activate:boolean,avatar?:TokenDocument,
+  options:{jackingOut?:boolean;wasRezzed?:boolean;disguise?:string;deferBacklash?:DeferBacklash}={}) {
   const deck=equippedDeck(actor);
+  const backlash=!activate && !options.jackingOut && isReflector(program) && (options.wasRezzed ?? activeProgram(program));
   if (activate && nativeProgramClass(program)==="Black ICE") {
     if (!deck || !avatar?.parent) throw Error("Choose a connected NET avatar to spawn Black ICE.");
-    return spawnBlackIce(deck,program,avatar);
+    return spawnBlackIce(deck,program,avatar,options.disguise);
   }
   if (activate && deck?.rezProgram) await deck.rezProgram(program,avatar);
   else if (!activate && deck?.derezProgram) {
@@ -198,6 +243,10 @@ export async function changeProgram(actor:Actor,program:Item,activate:boolean,av
   }
   else await program.update({"system.isRezzed":activate} as Record<string,unknown>);
   if (get(program,"system.isRezzed")!==activate) throw Error("Cyberpunk RED did not update the program’s activation state.");
+  if (backlash) {
+    if (options.deferBacklash) options.deferBacklash(()=>reflectorBacklash(actor));
+    else await reflectorBacklash(actor);
+  }
 }
 
 const abilities:Record<string,string>={backdoor:"backdoor",cloak:"cloak",control:"control","eye-dee":"eyedee",pathfinder:"pathfinder",slide:"slide",zap:"zap",defense:"defense"};
@@ -264,13 +313,14 @@ export async function nativeNetRoll(actor:Actor,action:string,program?:Item,stat
   return {roll,optionsApplied:!!roll.addMod};
 }
 
-export async function nativeRezDamage(actor:Actor,program:Item,damage:number) {
+export async function nativeRezDamage(actor:Actor,program:Item,damage:number,jackingOut=false,deferBacklash?:DeferBacklash) {
   const deck=equippedDeck(actor);
   if (deck?.reduceRezProgram && nativeProgramClass(program)!=="Black ICE") {
     const expected=Math.max(0,Number(get(program,"system.rez.value"))-damage);
+    const wasRezzed=activeProgram(program);
     await deck.reduceRezProgram(program,damage);
     if (Number(get(program,"system.rez.value"))!==expected) throw Error("Check the program's REZ before closing the damage card.");
-    if (Number(get(program,"system.rez.value"))===0) await changeProgram(actor,program,false);
+    if (Number(get(program,"system.rez.value"))===0) await changeProgram(actor,program,false,undefined,{wasRezzed,jackingOut,deferBacklash});
     return;
   }
   throw Error("The target program has no supported native REZ handler.");

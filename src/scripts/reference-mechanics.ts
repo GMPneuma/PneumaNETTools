@@ -15,6 +15,10 @@ export const operations = {
   interceptDamage:"Intercept brain damage", derez:"Derez program", rez:"Activate program",
   unsafeExit:"Force unsafe jack-out", ignite:"Ignite gear", destroyProgram:"Destroy installed program",
   restrictMovement:"Restrict NET movement", restrictExit:"Block safe jack-out", actionModifier:"NET Action modifier",
+  derezBoosters:"Derez active Boosters", restrictSlide:"Block Slide next turn",
+  restrictIcePrograms:"Block Black ICE activation and deactivation next turn",
+  randomizeProgram:"Randomize program activation next turn",
+  enableSwarm:"Control programs on the enemy deck", possessProgram:"Possess the targeted program",
   unlock:"Unlock Password", recordCloak:"Record Cloak result", claimNode:"Take Control Node",
   operateDevice:"Operate linked device", identifyFile:"Identify File", revealMap:"Reveal map",
   evadeICE:"Evade pursuing Black ICE", installVirus:"Install virus",
@@ -34,6 +38,7 @@ export const conditions = {
   randomOrdinaryProgram:"Random non-Black ICE on target deck", controlledNode:"Node is already controlled",
   unclaimedNode:"Node requires a control check", deepestFloor:"At the architecture's lowest floor",
   pursuingICE:"Pursuing non-Demon Black ICE", firstIntercept:"After interception",
+  noActiveBoosters:"Target had no active Boosters",
 } as const;
 
 export const subjects = {
@@ -54,6 +59,7 @@ export interface Outcome {
   time?:string;
   rollGroup?:string;
   check?:keyof typeof checks;
+  onlyOnTurn?:boolean;
 }
 
 export interface Mechanics {
@@ -85,6 +91,21 @@ export const stockMechanics = new Map<string,{effect:string;mechanics:Mechanics}
   ["see-ya",{effect:"Add 2 to Pathfinder checks while active.",mechanics:boost("pathfinder")}],
   ["speedy-gonzalvez",{effect:"Add 4 to Speed while active.",mechanics:active([out("checkModifier","self",{subject:"speed",value:"4",trigger:"active",duration:"rezzed"})])}],
   ["worm",{effect:"Add 2 to Backdoor checks while active.",mechanics:boost("backdoor")}],
+  ["superballs",{effect:"Allows one extra Slide, then derezzes. Each copy can be used once per run.",mechanics:active([],{rez:4,usesPerRun:1})}],
+  ["portal",{effect:"Creates a temporary passage for chosen runners and programs. Each copy can be used once per run.",mechanics:{...active([],{rez:10,usesPerRun:1}),targets:["password"]}}],
+  ["reflector",{effect:"Absorbs Zap damage. Derez or destruction deals 2d6 direct HP damage outside Jack Out.",mechanics:active([],{rez:20,activeCopies:1})}],
+  ["multishot",{effect:"Activate up to two Bolt programs at no additional NET Action cost using Multishot's ATK.",mechanics:{...active([],{attack:-2,rez:0})}}],
+  ["murphy",{effect:"Blocks Slide and scrambles program activation on the target's next turn.",mechanics:programAttack(0,["netrunner"],[
+    out("restrictSlide","netrunner",{duration:"nextTurn"}),out("randomizeProgram","netrunner",{duration:"nextTurn"}),
+  ])}],
+  ["possessor",{effect:"Lock a rezzed enemy program and redirect its effects. If its owner jacks out, replace this copy with that program.",mechanics:programAttack(-2,["program","ice"],[
+    out("possessProgram","program"),out("possessProgram","ice"),
+  ],{rez:10,usesPerRun:1})}],
+  ["swarm",{effect:"Operate enemy non-Black ICE programs for the rest of this turn.",mechanics:programAttack(-2,["netrunner"],[out("enableSwarm","netrunner")])}],
+  ["shadow",{effect:"Derez all active Boosters. If none were active, block safe Jack Out and Black ICE program changes during the target's next turn.",
+    mechanics:programAttack(0,["netrunner"],[out("derezBoosters","netrunner"),
+      out("restrictExit","netrunner",{condition:"noActiveBoosters",duration:"nextTurn",onlyOnTurn:true}),
+      out("restrictIcePrograms","netrunner",{condition:"noActiveBoosters",duration:"nextTurn",onlyOnTurn:true})])}],
   ["armor",{effect:"Reduce incoming brain damage by 4 while active.",mechanics:active([
     out("brainReduction","self",{value:"4",trigger:"incomingBrainDamage",duration:"rezzed"}),
   ],defenseLimit)}],

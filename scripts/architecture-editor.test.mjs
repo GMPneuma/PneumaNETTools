@@ -1401,7 +1401,7 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
       registerReferenceSettings();
       (await import("/scripts/deck-gear.js")).registerGear();
       const programs=game.settings.get("pneuma-nettools","programs");
-      await game.settings.set("pneuma-nettools","programs",programs.map(entry=>
+      await game.settings.set("pneuma-nettools","programs",programs.filter(entry=>!["superballs","shadow"].includes(entry.id)).map(entry=>
         entry.name==="Nervescrub" ? {name:entry.name,description:"GM description"} : entry));
       const actions=game.settings.get("pneuma-nettools","netActions");
       actions.find(entry=>entry.id==="control").description="Take over a Control Node. Operating a device attached to it costs a further NET action.";
@@ -1453,6 +1453,8 @@ test("NET Catalog preserves independent drafts and saves edited tabs together", 
     const folder = label => programs.locator("details").filter({has:page.getByText(label,{exact:true}).and(page.locator("summary"))});
     const eraser=programs.getByRole("button",{name:"Eraser",exact:true});
     assert.equal(await folder("Booster").getByRole("button",{name:"Eraser",exact:true}).count(),1);
+    assert.equal(await folder("Booster").getByRole("button",{name:"Superballs",exact:true}).count(),1);
+    assert.equal(await folder("Attacker").getByRole("button",{name:"Shadow",exact:true}).count(),1);
     assert.equal(await programs.locator("img").count(),0);
     assert.equal(await eraser.evaluate(row=>getComputedStyle(row).textAlign),"start");
     assert.equal(await folder("Attacker").getByRole("button",{name:"Sword",exact:true}).count(),1);

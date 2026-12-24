@@ -182,7 +182,17 @@ export async function rebuildScene(scene: Scene, item: Item, revision: string, p
   const oldIds = old.map(t => t.id!);
   const oldWallIds = scene.walls.filter(wall => !!get(wall, scope+"generated")).map(wall=>wall.id!);
   const iceActors = new Map<string,Actor>();
-  for (const entry of objectCatalog().filter(isIceEntry)) {
+  const iceCatalog=objectCatalog().filter(isIceEntry);
+  for (const entry of iceCatalog) {
+    if (entry.id==="ice-typhoid-mary") {
+      for (const floor of draft.floors) for (const object of floor.objects.filter(object=>object.kind===entry.id)) {
+        const disguise=iceCatalog.find(candidate=>candidate.id===object.properties.disguise && candidate.id!=="blackice" && candidate.id!==entry.id);
+        const actor=disguise && catalogActor(disguise);
+        if (!actor) throw Error("Choose a configured Black ICE disguise for Typhoid Mary before rebuilding NetSpace.");
+        iceActors.set(object.id,actor);
+      }
+      continue;
+    }
     if (!draft.floors.some(floor => floor.objects.some(object => object.kind === entry.id))) continue;
     const actor = catalogActor(entry);
     if (!actor && entry.id==="blackice") throw Error("Replace generic Black ICE with a named or custom Black ICE in the NetArch editor before building this scene.");
@@ -250,12 +260,14 @@ export async function rebuildScene(scene: Scene, item: Item, revision: string, p
       tokenData.push(token.toObject());
     }
     for (const {x,y,art,name,customName,customArt,...placement} of objects) {
-      const ice = iceActors.get(placement.kind);
+      const mary=placement.kind==="ice-typhoid-mary";
+      const ice = iceActors.get(mary ? placement.objectId : placement.kind);
       const actor = ice ?? await netObjectActor("objectTemplate");
       const token = await actor.getTokenDocument({actorLink:false,width:1,height:1,x,y,
         ...(ice ? {} : {name,texture:{src:art},delta:{img:objectPortrait(art)},hidden:false,disposition:CONST.TOKEN_DISPOSITIONS.NEUTRAL,sight:{enabled:false},light:{bright:0,dim:0}}),
-        ...(ice && (customName || placement.kind.startsWith("custom-")) ? {name:customName || name} : {}),
-        ...(ice && customArt ? {texture:{src:customArt}} : {}),
+        ...(mary ? {name:actor.name,delta:{system:{class:"antipersonnel",stats:{rez:{value:1,max:1}}}}} :
+          ice && (customName || placement.kind.startsWith("custom-")) ? {name:customName || name} : {}),
+        ...(ice && customArt && !mary ? {texture:{src:customArt}} : {}),
         flags:{"pneuma-nettools":{[ice ? "generatedIce" : "generatedObject"]:placement}}} as TokenDocument.CreateData);
       const data = token.toObject();
       if (ice) {
