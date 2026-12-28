@@ -921,6 +921,9 @@ export function registerBlackICE() {
     const data=engagement(ice);
     const scene=ice.parent;
     if (!game.user?.isActiveGM || !scene) return;
+    // Only Black ICE can be another ICE's program target. Deleted synthetic
+    // tokens may already have lost their actor, so preserve the fallback scan.
+    if(!data && ice.actor && String(ice.actor.type).toLowerCase()!=="blackice")return;
     const pursuers=scene.tokens.filter(token=>engagement(token)?.targetIceId===ice.id);
     if (!data && !pursuers.length) return;
     void onGMQueue(async()=>{
@@ -933,17 +936,25 @@ export function registerBlackICE() {
   });
 }
 
-export async function directIce(scene:Scene,owner:NetRun,item:Item,targetId:string,controller=owner){
+export function directIceTarget(scene:Scene,owner:NetRun,item:Item,targetId:string,controller=owner){
   const target=runnersFor(scene).find(r=>r.avatarId===targetId && r.id!==controller.id && !r.exiting);
-  const ice=programToken(scene.tokens.get(owner.avatarId)!,item);
+  const avatar=scene.tokens.get(owner.avatarId);
+  const ice=avatar && programToken(avatar,item);
   const floor=avatarRoom(scene,controller);
   if(!target || !floor || avatarRoom(scene,target)?.id!==floor.id || !ice || !isLive(ice) ||
      deployedBy(ice)?.run.id!==owner.id || tokenRoom(scene,ice)?.id!==floor.id || engagement(ice))
-    throw Error("Choose another runner on the same floor as your waiting Black ICE.");
+    return {error:"Choose another runner on the same floor as your waiting Black ICE."} as const;
   const actor=runnerBody(scene,target)?.actor;
   const deployed=!hasEligibleTarget(ice,actor) && actor ? targetablePrograms(ice,actor)
     .map(program=>programToken(ice,program)).find(token=>token && isLive(token) && tokenRoom(scene,token)?.id===floor.id) : undefined;
-  if(!deployed && !hasEligibleTarget(ice,actor))throw Error("No eligible programs are active.");
+  if(!deployed && !hasEligibleTarget(ice,actor))return {error:"No eligible programs are active."} as const;
+  return {target,ice,deployed};
+}
+
+export async function directIce(scene:Scene,owner:NetRun,item:Item,targetId:string,controller=owner){
+  const choice=directIceTarget(scene,owner,item,targetId,controller);
+  if(choice.error)throw Error(choice.error);
+  const {target,ice,deployed}=choice;
   const data=await enlistIce(scene,target,ice);
   const combat=game.combats?.get(data.combatId);
   try{

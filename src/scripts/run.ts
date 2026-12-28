@@ -361,6 +361,12 @@ function runAvatar(scene: Scene, run: NetRun) {
   return avatar && foundry.utils.getProperty(avatar,path+".runId")===run.id ? avatar : undefined;
 }
 
+export function canDirectIce(scene:Scene,run:NetRun,item:Item){
+  if(programPossessed(scene,run,item))return false;
+  const combat=activeCombat(scene,run.combatId);
+  return !combat || !!combat.combatant && runnerCombatant(combat,run)?.id===combat.combatant.id;
+}
+
 function runnerCombatant(combat: Combat, run: NetRun) {
   const row=run.combatantId ? combat.combatants.get(run.combatantId) : undefined;
   return row?.token?.uuid===run.bodyUuid ? row : undefined;
@@ -553,6 +559,50 @@ function controllerFor(body:TokenDocument,requester:User) {
   const assigned=players.filter(user=>user.character?.id===body.actorId);
   if (assigned.length===1) return assigned[0]!;
   return players.length===1 ? players[0]! : requester;
+}
+
+// Use the physical runner's ledger even if a linked actor has another token.
+// A resident defender or a spectator is not a jacked-in runner.
+function quickhackRun(body:TokenDocument) {
+  for (const scene of body.actorLink ? activeScenes() : tokenScenes(body.uuid)) {
+    for (const run of runnersFor(scene)) {
+      if (run.resident) continue;
+      const connected = bodyFor(scene,run.bodyUuid);
+      if (run.bodyUuid === body.uuid || (body.actorLink && body.actorId && connected?.actorLink && connected.actorId === body.actorId))
+        return {scene,run,connected};
+    }
+  }
+}
+
+function quickhackContext(body:TokenDocument) {
+  const match = quickhackRun(body);
+  if (!match?.run.combatId) return;
+  const {scene,run,connected} = match;
+  const combat = activeCombat(scene,run.combatId);
+  const turn = turnKey(combat);
+  const key = JSON.stringify([scene.id,run.id,run.bodyUuid,turn]);
+  const budget = actionBudget(scene,run);
+  const reason = !canActForRunner(run,game.user,true) || !connected?.actor?.testUserPermission(game.user!, "OWNER")
+    ? "Only the connected runner can take NET Actions."
+    : !budget.available ? budget.label
+    : budget.remaining <= 0 ? "No NET Actions remain this turn."
+    : run.exiting || run.session?.exchange || pendingIce(scene,run) ? "Resolve the pending NET action first."
+    : deckDisabled(connected.actor) ? "The cyberdeck is disabled." : undefined;
+  return {scene,run,turn,key,reason};
+}
+
+export function getQuickhackAction(body:TokenDocument) {
+  const context = quickhackContext(body);
+  if (context) return {key:context.key,reason:context.reason};
+}
+
+export async function spendQuickhackAction(body:TokenDocument,key:string) {
+  const context = quickhackContext(body);
+  if (!context || context.key !== key) throw Error("The NET run or turn changed. Try again.");
+  const {scene,run,turn,reason} = context;
+  if (reason) throw Error(reason);
+  await sendCommand({action:"quickhack",sceneId:scene.id!,runId:run.id,bodyUuid:run.bodyUuid,
+    turnKey:turn,total:null,accessPointUuid:null});
 }
 
 function alreadyConnected(body:TokenDocument,linked=body.actorLink) {
@@ -1103,7 +1153,7 @@ async function processCommand(command: Command, user: User) {
     const row=combat && runnerCombatant(combat,run);
     return spend(row ? combat : undefined,row,body.actor,()=>leaveRun(scene,run,true));
   }
-  const explicitRun=command.runId===run.id && (command.action==="backdoor" || command.action==="act");
+  const explicitRun=command.runId===run.id && (command.action==="backdoor" || command.action==="act" || command.action==="quickhack");
   if (!canActForRunner(run,user,explicitRun) || !body?.actor?.testUserPermission(user, "OWNER")) throw Error("Only the connected runner can take NET Actions.");
   if(command.action==="entryBonus")return takeEntry(scene,run,body.actor,command);
   const moving=command.action==="act" && command.activity?.id==="move";
@@ -1113,6 +1163,12 @@ async function processCommand(command: Command, user: User) {
   if (!combat && run.combatId) throw Error("The linked encounter ended. Jack out before starting another run.");
   const row = run.combatantId ? combat?.combatants.get(run.combatantId) : undefined;
   if (deckDisabled(body.actor)) throw Error("The cyberdeck is disabled.");
+  if (command.action === "quickhack") {
+    if (!combat || run.resident || command.bodyUuid !== run.bodyUuid || !runnerCombatant(combat,run))
+      throw Error("The NET run changed. Try again.");
+    if (run.session?.exchange) throw Error("Resolve the pending NET attack first.");
+    return spend(combat,row,body.actor,async()=>{});
+  }
   if (command.action === "act") {
     if (run.session?.exchange) throw Error("Resolve the pending NET attack before taking another action.");
     if (!command.activity || typeof command.activity.id !== "string") throw Error("Choose a NET action.");
@@ -1196,7 +1252,7 @@ async function processCommand(command: Command, user: User) {
     }
     if(command.activity.id==="direct-ice"){
       const item=installedPrograms(body.actor).find(p=>p.id===command.activity?.program);
-      if(!item || !command.activity.target || programPossessed(scene,run,item) || combat && (!row||combat.combatant?.id!==row.id))throw Error("Direct your own active Black ICE on your turn.");
+      if(!item || !command.activity.target || !canDirectIce(scene,run,item))throw Error("Direct your own active Black ICE on your turn.");
       return directIce(scene,run,item,command.activity.target);
     }
     if (command.activity.id==="virus") {
@@ -1228,8 +1284,8 @@ async function processCommand(command: Command, user: User) {
     await spend<void|string>(combat,row,body.actor,plan.apply,plan.cost,programId);
     const revealed=hidden && !isStealthed(scene,run);
     const avatar=scene.tokens.get(run.avatarId);
-    const spawned=programId && installedPrograms(body.actor).find(item=>item.id===programId && activeProgram(item));
-    if (avatar && spawned) await checkSpawnedIce(avatar,spawned).catch(console.error);
+    const rezzedProgram=programId && installedPrograms(body.actor).find(item=>item.id===programId && activeProgram(item));
+    if (avatar && rezzedProgram) await checkSpawnedIce(avatar,rezzedProgram).catch(console.error);
     if (avatar && (revealed || command.activity.id==="activate-program")) await recheckIceFloor(avatar).catch(console.error);
     else if (avatar && command.activity.id==="move") await enterIceFloor(avatar).catch(console.error);
     return;

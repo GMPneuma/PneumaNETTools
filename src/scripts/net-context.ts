@@ -5,7 +5,8 @@ import { canSeeAccessPoint } from "./access.js";
 import { accessPointInterface, confirmEndRunner, runnerInterface, type InterfaceAction } from "./interface.js";
 import { catalogEntryForToken, objectCatalog } from "./architecture-catalog.js";
 import { activityActionCost, adjacentRooms, avatarRoom, installedPrograms, isBolt, mapFor, programProfile, rootObject, tokenObject, tokenRoom } from "./net-session.js";
-import { demonAction, demonStatus, grantNetActions, jackOutReason, linksFor, programActivationBlock, remainingActions, runActivity, runCommand, runFor, turnKey } from "./run.js";
+import {directIceTarget} from "./black-ice.js";
+import { canDirectIce, demonAction, demonStatus, grantNetActions, jackOutReason, linksFor, programActivationBlock, remainingActions, runActivity, runCommand, runFor, turnKey } from "./run.js";
 import { nodeTurn, runnersFor, isResidentToken, runnerBody } from "./run-party.js";
 import { netDefinitions } from "./reference-settings.js";
 import { passwordInfo } from "./obstacle.js";
@@ -84,7 +85,7 @@ async function chooseDisguise() {
     options.add(new Option(entry.label,entry.id));
   const chosen=await foundry.applications.api.DialogV2.wait({
     window:{title:"Choose Typhoid Mary's disguise"},content:options,rejectClose:false,
-    buttons:[{action:"cancel",label:"Cancel"},{action:"spawn",label:"Spawn",default:true,callback:()=>options.value}],
+    buttons:[{action:"cancel",label:"Cancel"},{action:"rez",label:"Rez",default:true,callback:()=>options.value}],
   });
   return typeof chosen==="string" && chosen.startsWith("ice-") ? chosen : undefined;
 }
@@ -559,9 +560,7 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
       const locked=!sourceAvatar && (swarmLocked(run,item,combat) || !!programPossessed(scene,run,item));
       if (!possessed && activeProgram(item,sourceAvatar ? undefined : run.session?.programs)) {
         if(native==="Black ICE" && avatar && !self && target && onSameFloor){
-          const id=foundry.utils.getProperty(item,"flags."+(game.system?.id??"cyberpunk-red-core")+".biTokenId");
-          const deployed=typeof id==="string" && scene.tokens.get(id);
-          if(deployed && !get(deployed,"iceEngagement") && tokenRoom(scene,deployed)?.id===room?.id)
+          if(canDirectIce(scene,run,item) && !directIceTarget(scene,run,item,target).error)
             actions.push({label:"Direct "+item.name,icon:"fa-bolt",category:"net",action:()=>runActivity(scene,{id:"direct-ice",target,program:item.id!},run.id)});
         }
         if (self) add("deactivate-program","fa-eject",undefined,item,"Derez "+item.name,
@@ -597,9 +596,10 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
         if (valid.includes("ice")) for (const ice of deployedIce)
           add("activate-program","fa-bolt",ice.id!,item,label,reason,{iceTarget:ice,sourceAvatar});
       } else if (self && programClass!=="Attacker") {
-        const spawn=programClass==="Black ICE";
-        add("activate-program","pnt-rez-glyph",undefined,item,spawn ? "Spawn "+item.name+" (Lying in Wait)" : "Rez "+item.name,
-          reason,{sourceAvatar,mary,...(spawn ? {category:"net"} : {})});
+        const blackIceProgram=programClass==="Black ICE";
+        const label="Rez "+item.name+(blackIceProgram ? " (Lying in Wait)" : "");
+        add("activate-program","pnt-rez-glyph",undefined,item,label,
+          reason,{sourceAvatar,mary,...(blackIceProgram ? {category:"net"} : {})});
       }
     }
   }

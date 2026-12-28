@@ -207,14 +207,14 @@ async function spawnBlackIce(deck:Deck,program:Item,avatar:TokenDocument,disguis
         await token.update({...placement,...(art ? {texture:{src:art}} : {})},{animation:{duration:0}});
       }
     }
-    if (!token?.id || !token.actor) throw Error("Could not spawn "+program.name+" on this NET floor.");
+    if (!token?.id || !token.actor) throw Error("Could not rez "+program.name+" on this NET floor.");
     const programStats=liveStats ? {
       ...Object.fromEntries(Object.entries(liveStats.stats).map(([key,value])=>["system."+key,value])),
       "system.blackIceType":mary ? "antipersonnel" : liveStats.subtype,"system.damage":mary ? {standard:"",blackIce:""} : liveStats.damage,
     } : {};
     await program.update({...programStats,"system.isRezzed":true,[flag+".biTokenId"]:token.id,[flag+".sceneId"]:scene.id} as Record<string,unknown>);
     if (!activeProgram(program) || get(program,flag+".biTokenId")!==token.id)
-      throw Error("Could not link "+program.name+" to its spawned token.");
+      throw Error("Could not link "+program.name+" to its rezzed token.");
   } catch (error) {
     if (token?.id) await scene.deleteEmbeddedDocuments("Token",[token.id]);
     if (activeProgram(program)) await program.update({
@@ -231,7 +231,7 @@ export async function changeProgram(actor:Actor,program:Item,activate:boolean,av
   const deck=equippedDeck(actor);
   const backlash=!activate && !options.jackingOut && isReflector(program) && (options.wasRezzed ?? activeProgram(program));
   if (activate && nativeProgramClass(program)==="Black ICE") {
-    if (!deck || !avatar?.parent) throw Error("Choose a connected NET avatar to spawn Black ICE.");
+    if (!deck || !avatar?.parent) throw Error("Choose a connected NET avatar to rez Black ICE.");
     return spawnBlackIce(deck,program,avatar,options.disguise);
   }
   if (activate && deck?.rezProgram) await deck.rezProgram(program,avatar);

@@ -481,11 +481,11 @@ export function objectPanel(changed:()=>void) {
       const player = document.createElement("div");
       player.className = "net-catalog-identity net-player-ice-art";
       const label = document.createElement("span");
-      label.textContent = "Player Spawn Artwork";
+      label.textContent = "Player Rez Artwork";
       player.append(artwork(entry.playerArt, CUSTOM_ART, value => {
         entry.playerArt = value;
         changed();
-      }, false, "Choose player spawn artwork"), label);
+      }, false, "Choose player rez artwork"), label);
       host.append(player);
     } else top.append(artwork(entry.art, fallback, value => { entry.art = value ?? fallback; changed(); }), identity);
     if (entry.group === "Custom") {

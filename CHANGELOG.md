@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 - 2026-12-27
+
+- Track NET Actions for confirmed QuickHack and Passwall rolls during combat. Canceled rolls and target connections remain free.
+- Update Black ICE controls and use rez terminology throughout player-facing NET actions.
+
 ## 0.9.1 - 2026-12-24
 
 - Fix Save in the NET catalog and Access Point Type Manager. Keep the latest field edits when saving and refresh access point templates.
@@ -13,22 +18,22 @@
 ## 0.8.2 - 2026-12-19
 
 - Bundle all 12 stock Black ICE programs under **Compendium Packs → NetTools**, with Cyberpunk RED system icons and the Pneuma Compendia banner.
-- Read the assigned NET Catalog actor's current starting stats each time a program from the pack spawns. Each deployed token tracks its own REZ.
+- Read the assigned NET Catalog actor's current starting stats each time a program from the pack is rezzed. Each deployed token tracks its own REZ.
 - Exclude LevelDB's runtime lock and diagnostic files from the module build.
 
 ## 0.8.1 - 2026-12-19
 
 - Create installable Black ICE programs from existing world actors or an Actor compendium. The resulting world compendium uses the Cyberpunk RED system icons.
-- Spawn correctly classified deck Black ICE as a separate, targetable token on the runner's floor. Apply the optional player artwork and link the token before marking the program rezzed.
+- Rez correctly classified deck Black ICE as a separate, targetable token on the runner's floor. Apply the optional player artwork and link the token before marking the program rezzed.
 
 ## 0.8.0 - 2026-12-19
 
 - Add configurable network colors, inherited Access Point colors, and shortcuts to create or edit the assigned NetArch.
-- Color-code Architecture floor links and show Black ICE actor stats in the catalog and on floor cards. Configure alternate artwork for deck-spawned Black ICE.
+- Color-code Architecture floor links and show Black ICE actor stats in the catalog and on floor cards. Configure alternate artwork for Black ICE rezzed from a deck.
 - Automatically register pre-placed NetArch owners as jacked in and give eligible defenders and Demons initiative when an intruder joins. Keep native Black ICE from pursuing NetArch owners.
 - Keep standalone NetRunner controls below the Biomonitor and reserve space for Foundry's scene selector. Open the top available self-right-click category by default.
 - Target the clicked runner or Black ICE, list deployed ICE and active programs separately, and add direct Sword and Banhammer program targets plus a target picker.
-- Trigger waiting anti-program Black ICE when enemy programs or Black ICE enter its floor. Add self-right-click spawning for deck Black ICE.
+- Trigger waiting anti-program Black ICE when enemy programs or Black ICE enter its floor. Rez deck Black ICE from the runner's self-right-click menu.
 - Wrap rezzed program icons into rows of three. Keep the hovered orbit above neighboring strips and open while moving between its icons.
 - Use artwork directly in the Programs catalog and migrate custom portraits from older bundled program actors.
 

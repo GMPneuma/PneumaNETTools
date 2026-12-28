@@ -88,7 +88,7 @@ test("stock and custom ICE keep a world actor reference and use its current port
     ["interface", "actions", "combatNumber", "maxRez"]);
 });
 
-test("Wisp spawns as a separate token on the runner's floor before marking the program rezzed", async () => {
+test("Rezzing Wisp creates a separate token on the runner's floor before marking the program rezzed", async () => {
   foundry.utils.getProperty=(doc,path)=>path.split(".").reduce((value,key)=>value?.[key],doc);
   stored.overrides["ice-wisp"]={actorUuid:"Actor.custom",playerArt:"player-wisp.webp"};
   const template={id:"custom",uuid:"Actor.custom",name:"Custom Wisp",type:"blackIce",
@@ -116,7 +116,7 @@ test("Wisp spawns as a separate token on the runner's floor before marking the p
       this.system.isRezzed=changes["system.isRezzed"];
       this.flags[system]={biTokenId:changes[`flags.${system}.biTokenId`],sceneId:changes[`flags.${system}.sceneId`]};
     }};
-  const actor={getEquippedCyberdeck:()=>({id:"runner-deck",async rezProgram(){assert.fail("Catalog actor spawns through NET Tools");}})};
+  const actor={getEquippedCyberdeck:()=>({id:"runner-deck",async rezProgram(){assert.fail("Catalog actor rezzes through NET Tools");}})};
   await changeProgram(actor,program,true,avatar);
   const [token]=tokens;
   assert.equal(token.actorId,"custom");
@@ -174,7 +174,7 @@ test("Wisp spawns as a separate token on the runner's floor before marking the p
   await assert.rejects(changeProgram(actor,program,true,avatar),/Assign a Black ICE actor/);
   game.actors=[template];
   scene.createEmbeddedDocuments=async()=>[];
-  await assert.rejects(changeProgram(actor,program,true,avatar),/Could not spawn Customized program name/);
+  await assert.rejects(changeProgram(actor,program,true,avatar),/Could not rez Customized program name/);
   assert.equal(program.system.isRezzed,false);
 });
 

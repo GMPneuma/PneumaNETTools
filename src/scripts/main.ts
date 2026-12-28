@@ -21,7 +21,7 @@ import { registerObjectCatalog } from "./architecture-catalog.js";
 import { registerArchitectureSheet } from "./architecture-entry.js";
 import { registerInterface } from "./interface.js";
 import { registerNetSheetActions } from "./obstacle.js";
-import { runnersFor, getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, getNetActionReadout, linksFor, migratePublicViews, registerNetMovementRestriction, registerRun, netDamageAction, respondToNetAttack, runActivity, runCommand, visibleToPlayers } from "./run.js";
+import { runnersFor, getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, getQuickhackAction, spendQuickhackAction, getNetActionReadout, linksFor, migratePublicViews, registerNetMovementRestriction, registerRun, netDamageAction, respondToNetAttack, runActivity, runCommand, visibleToPlayers } from "./run.js";
 import {withReplacedDeviceLinks} from "./device-links.js";
 import {onGMQueue} from "./run-channel.js";
 import {spectatorSight} from "./run-party.js";
@@ -57,7 +57,7 @@ Hooks.once("init", () => {
       Object.defineProperty(proto,"handleRollDialog",{configurable:true,writable:true,value:async()=>true});
   }).catch(error=>console.error("Automatic initiative unavailable",error));
   const module = game.modules?.get(MODULE_ID);
-  if (module) Object.assign(module, {api: {deckHardened,netArchScanner:netArchScannerApi(), getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, withReplacedDeviceLinks, withDeviceControlTransaction:(apply:()=>Promise<void>)=>onGMQueue(apply), getNetActionReadout, claimsTokenHud}});
+  if (module) Object.assign(module, {api: {deckHardened,netArchScanner:netArchScannerApi(), getCombatContext, getAvatarCombatant, getDeviceAttack, hasDeviceControl, withReplacedDeviceLinks, withDeviceControlTransaction:(apply:()=>Promise<void>)=>onGMQueue(apply), getQuickhackAction, spendQuickhackAction, getNetActionReadout, claimsTokenHud}});
   registerRunIndex();
   registerNetArchScanner();
   registerEntryCards();
@@ -92,7 +92,7 @@ Hooks.once("init", () => {
     if (!match) {
       const item=program && actor.items.get(program);
       if (execution!=="rez" || !item || !blackIceActorSource(item)) return false;
-      ui.notifications?.warn("Jack In before spawning "+item.name+" from the NET Tools compendium.");
+      ui.notifications?.warn("Jack In before rezzing "+item.name+" from the NET Tools compendium.");
       return true;
     }
     const {scene,run}=match;

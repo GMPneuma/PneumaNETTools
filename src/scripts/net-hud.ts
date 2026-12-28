@@ -582,7 +582,12 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
     if (scene===canvas?.scene || scene===sourceScene || linksFor(scene)?.meatspaceSceneUuid===canvas?.scene?.uuid) schedule();
   });
   Hooks.on("deleteScene",schedule);
-  Hooks.on("updateToken",token=>{if (token.parent===canvas?.scene || token.parent===sourceScene) schedule();});
+  Hooks.on("updateToken",(token,changes)=>{
+    if(token.parent!==canvas?.scene && token.parent!==sourceScene)return;
+    // The panel displays names, program state and artwork, never token coordinates.
+    if(changes && Object.keys(changes).every(key=>["x","y","rotation","_id"].includes(key)))return;
+    schedule();
+  });
   Hooks.on("updateTile",tile=>{if (tile.parent===sourceScene) schedule();});
   for (const hook of ["updateCombat","deleteCombat","updateCombatant","updateActor","updateItem","createItem","deleteItem",
     "createActiveEffect","updateActiveEffect","deleteActiveEffect"] as const) Hooks.on(hook,schedule);

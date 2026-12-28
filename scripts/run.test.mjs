@@ -1408,6 +1408,7 @@ test("Swarm redirects an activated Booster until the victim's turn and Possessor
   worm.system.isRezzed=true;
   party.shared.possessions=[{controller,victim:"victim",possessor:possessor.id,program:worm.id,recipient:controller}];
   assert.equal(activePossessions(f.net,victim()).length,1);
+  assert.equal(await f.call(f.gm,"canDirectIce",f.net,victim(),worm),false,"possession locks Direct even on the victim's turn");
   await as(f.gm,()=>settlePossessions(f.net,victim()));
   assert.equal(worm.deleted,true);
   assert.equal(possessor.name,"Worm");
@@ -3721,4 +3722,46 @@ test("Jack In notices movement during final membership persistence",async t=>{
   assert.equal(f.run,null);
   assert.equal(f.net.tokens.size,0);
   assert.equal(flag(f.body,"flags.pneuma-nettools.meatspaceBlind"),undefined);
+});
+
+test("Direct requires the runner's own turn and a live target",async t=>{
+ const f=await fixture(t);
+ await f.command(f.runner,"join",f.body,f.ap);
+ const item={id:"ice",name:"Black ICE",system:{class:"blackice",isRezzed:true}};
+ assert.equal(await f.call(f.gm,"canDirectIce",f.net,f.run,item),true);
+ const choice=await f.call(f.gm,"directIceTarget",f.net,f.run,item,"missing");
+ assert.match(choice.error,/another runner/);
+ f.combat.nextTurn();
+ assert.equal(await f.call(f.gm,"canDirectIce",f.net,f.run,item),false);
+});
+
+test("QuickHacks share the live runner ledger, including turn checks and exhaustion",async t=>{
+  const f=await fixture(t);
+  const state=()=>f.call(f.runner,"getQuickhackAction",f.body);
+  assert.equal(state(),undefined);
+  await f.command(f.runner,"join",f.body,f.ap);
+  const {key,reason}=state();
+  assert.equal(reason,undefined);
+  assert.equal(f.remaining,2);
+  assert.match(f.call(f.solo,"getQuickhackAction",f.body).reason,/connected runner/);
+  const use=()=>f.call(f.runner,"spendQuickhackAction",f.body,key);
+  await use();
+  assert.equal(f.remaining,1);
+  await use();
+  assert.equal(f.remaining,0);
+  assert.match(state().reason,/No NET Actions/);
+  await assert.rejects(use(),/No NET Actions/);
+  f.combat.nextTurn();
+  assert.match(state().reason,/waiting/i);
+  f.combat.nextTurn();
+  await assert.rejects(use(),/changed/);
+  assert.equal(f.remaining,3);
+  await f.call(f.gm,"spendQuickhackAction",f.body,state().key);
+  assert.equal(f.remaining,2);
+});
+
+test("out-of-combat NET connections do not charge QuickHacks",async t=>{
+  const f=await fixture(t,false);
+  await f.command(f.runner,"join",f.body,f.ap);
+  assert.equal(f.call(f.runner,"getQuickhackAction",f.body),undefined);
 });

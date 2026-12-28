@@ -612,7 +612,7 @@ test("NET Architecture editor edits real catalog objects, branches, Root and imp
     assert.equal(await pane.getByAltText("Black ICE actor portrait").getAttribute("src"),"asp.webp");
     assert.deepEqual(await actorStats.getByRole("columnheader").allTextContents(),["PER","SPD","ATK","DEF","REZ"]);
     assert.deepEqual(await actorStats.getByRole("cell").allTextContents(),["2","6","4","3","15"]);
-    const playerArt = pane.getByRole("button",{name:"Choose player spawn artwork"});
+    const playerArt = pane.getByRole("button",{name:"Choose player rez artwork"});
     await playerArt.click();
     await page.evaluate(()=>{artPicker.callback("player-asp.webp"); window.artPicker=null;});
     assert.ok((await playerArt.locator("img").getAttribute("src")).endsWith("player-asp.webp"));
