@@ -92,7 +92,7 @@ class BackgroundSettings extends foundry.applications.api.ApplicationV2 {
         browse.type = "button";
         browse.textContent = "Browse";
         browse.addEventListener("click",()=>{
-          const picker = new foundry.applications.apps.FilePicker({type:"imagevideo",current:src.value,callback:path=>{
+          const picker = new (foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker)({type:"imagevideo",current:src.value,callback:path=>{
             if (!path) return;
             src.value = entry.src = path;
             refresh();

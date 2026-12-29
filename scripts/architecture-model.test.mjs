@@ -79,6 +79,22 @@ function placed(id, kind, overrides = {}) {
   return { id, kind, description: "", dv: "N/A", blackice: "--", properties: {}, ...overrides };
 }
 
+test("expansion ICE survives repeated saves without invalid CPR choices",async()=>{
+  const item=nativeItem([nativeRow(0,"file")]);
+  const draft=readArchitecture(item);
+  const first=draft.floors[0];
+  const second=addFloor(draft,first.id,"continue");
+  first.objects.unshift(placed("g","ice-gremlin"));
+  first.objects.push(placed("s","ice-shade"));
+  second.objects.push(placed("m","ice-typhoid-mary",{properties:{disguise:"ice-asp"}}),placed("w","ice-watcher"));
+  const saved=await saveArchitecture(item,draft);
+  const reopened=await saveArchitecture(item,saved);
+  assert.deepEqual(item.system.floors.map(row=>row.blackice),["--"]);
+  assert.deepEqual(reopened.floors.map(f=>f.objects.map(o=>o.kind)),
+    [["ice-gremlin","file","ice-shade"],["ice-typhoid-mary","ice-watcher"]]);
+  assert.equal(reopened.floors[1].objects[0].properties.disguise,"ice-asp");
+});
+
 test("an architecture cannot save an Access Point as a Control Node device",async t=>{
   const item=nativeItem(),draft=readArchitecture(item);
   const node=placed("node","controlnode",{dv:"10",properties:{tokenUuid:"Scene.meat.Token.ap"}});

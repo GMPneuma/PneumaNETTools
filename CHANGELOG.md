@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3 - 2026-12-29
+
+- Save Gremlin, Shade, Typhoid Mary and Watcher in NET Tools architecture slots without triggering Cyberpunk RED floor validation errors.
+- Use the configured Foundry file picker for artwork and backgrounds, including hosting-provider asset tabs.
+- Play NET music for GMs viewing an active run. Idle residents alone do not start music.
+
 ## 0.9.2 - 2026-12-27
 
 - Track NET Actions for confirmed QuickHack and Passwall rolls during combat. Canceled rolls and target connections remain free.

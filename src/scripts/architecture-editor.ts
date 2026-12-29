@@ -806,7 +806,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     const current = this.item.img;
     const portrait = node("div","net-catalog-art");
     const choose = button("Change NetArch item image","fa-pen",()=>void this.act(async()=>{
-      const picker = new foundry.applications.apps.FilePicker({
+      const picker = new (foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker)({
         type:"image", current:current ?? "",
         callback:path=>void this.act(async()=>{
           if (!path || !this.rendered || draft !== this.draft || (this.item.img === path && !draft.network.logo)) return;

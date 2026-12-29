@@ -145,7 +145,9 @@ export const DEFAULT_OBJECTS: CatalogEntry[] = [
   ...["Black ICE", "Asp", "Dragon", "Giant", "Hellhound", "Killer", "Kraken", "Liche", "Raven", "Sabertooth", "Scorpion", "Skunk", "Wisp"].map(blackIce),
   ...["Gremlin","Shade","Typhoid Mary","Watcher"].map(name=>{
     const kind=name.toLowerCase().replaceAll(" ","-");
-    const entry={...blackIce(name),id:"ice-"+kind,art:artPath+"BlackIce.webp",native:{content:ice,blackice:kind}};
+    // CPR restricts native floor choices. Store expansion ICE in NET Tools layout slots.
+    const entry:CatalogEntry={id:"ice-"+kind,label:name,art:artPath+"BlackIce.webp",
+      group:"Black ICE",fields:creatureFields(iceFields,false)};
     if (kind==="typhoid-mary") entry.fields=[...entry.fields,{
       ...instanceField("disguise","Black ICE disguise"),
       choices:Object.fromEntries(["Asp","Dragon","Giant","Gremlin","Hellhound","Killer","Kraken","Liche","Raven","Sabertooth","Scorpion","Shade","Skunk","Watcher","Wisp"]

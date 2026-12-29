@@ -42,7 +42,7 @@ export class APTypeManager extends SceneWindow {
     }));
     root.querySelectorAll<HTMLInputElement>('[data-action="browse-type"]').forEach((button) => button.addEventListener("click", () => {
       const input = button.closest<HTMLElement>("[data-type-row]")!.querySelector<HTMLInputElement>('[data-field="img"]')!;
-      const picker = new foundry.applications.apps.FilePicker({ type: "image", current: input.value, callback: (path) => { input.value = path; preview(input); } });
+      const picker = new (foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker)({ type: "image", current: input.value, callback: (path) => { input.value = path; preview(input); } });
       void picker.render({force: true}).catch(error => ui.notifications?.error(String(error.message ?? error)));
     }));
   }

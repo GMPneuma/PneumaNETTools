@@ -52,7 +52,7 @@ Under **Network Identity**, set a player-facing **Public Name**. The GM dashboar
 
 Use **Expand editor** and the 80-column ruler to align ASCII art. Both editors move text past column 80 onto the next line as you type or paste. **Preview** shows the unsaved message in the same 80-column, 24-line terminal players see. Enable **Typewriter** for a gradual reveal that players can click to skip. Reduced motion disables typing and cursor blinking.
 
-Choose a **Playlist** for local playback. Runners keep hearing it in the linked Meatspace scene until Jack Out unless you uncheck **Keep playing in Meatspace while jacked in**. Spectators hear it only while watching in NetSpace. A three-second crossfade keeps shared playlists running silently on that listener's client. On return, they hear the same point in the music as the rest of the table. Ambient and interface sounds stay audible.
+Choose a **Playlist** for local playback. Runners keep hearing it in the linked Meatspace scene until Jack Out unless you uncheck **Keep playing in Meatspace while jacked in**. Spectators hear it only while watching in NetSpace. GMs also hear it while viewing NetSpace with an active runner, without joining as spectators. A three-second crossfade keeps shared playlists running silently on that listener's client. On return, they hear the same point in the music as the rest of the table. Ambient and interface sounds stay audible.
 
 With compatible CombatTools active, a runner jacked in during combat spends one NET Action for each confirmed QuickHack or Passwall breach. Failed rolls count. Canceled dialogs and QuickHack target Jack-In and Jack Out cost nothing. Outside combat there is no NET Action limit.
 

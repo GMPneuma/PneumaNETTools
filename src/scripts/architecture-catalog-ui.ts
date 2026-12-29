@@ -151,7 +151,7 @@ export function artwork(override: string | undefined, fallback: string, set: (va
   let selected = override ?? fallback;
   image.src = selected;
   const choose = command(wrap, "", () => {
-    const picker = new foundry.applications.apps.FilePicker({
+    const picker = new (foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker)({
       type: "image", current: selected, callback: path => { if (path) update(path); },
     });
     void picker.render({force: true}).catch(error => ui.notifications?.error(String(error.message ?? error)));

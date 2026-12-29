@@ -144,8 +144,11 @@ async function mountEditor(page, {open = true} = {}) {
       },
     };
     class FilePicker {
-      constructor(options) { this.options = options; }
-      async render() { window.artPicker = this.options; return this; }
+      constructor() { throw Error("Bypassed configured file picker"); }
+      static implementation = class {
+        constructor(options) { this.options = options; }
+        async render() { window.artPicker = this.options; return this; }
+      };
     }
     let nextId = 0;
     window.foundry = {applications:{api:{ApplicationV2, DialogV2}, apps:{FilePicker}}, utils:{
@@ -227,6 +230,35 @@ test("NET playlist follows Foundry ordering, repeat and mode changes without wor
       ["a",false,3000],["b",false,200],["b",false,200],
       ["a",false,3000],["b",true,3000],["a",false,3000]
     ]});
+  } finally {await browser.close();}
+});
+
+test("GM hears the viewed NetSpace playlist only during an active run",async()=>{
+  const {chromium}=await import(process.env.PNEUMA_PLAYWRIGHT_MODULE ?? "playwright");
+  const browser=await chromium.launch({channel:process.env.PNEUMA_BROWSER_CHANNEL ?? (process.platform==="win32"?"msedge":undefined),headless:true});
+  try {
+    const page=await browser.newPage();
+    await mountEditor(page,{open:false});
+    const results=await page.evaluate(async()=>{
+      const {selectedPlaylist}=await import("/scripts/network-music.js");
+      const meat={uuid:"Scene.meat"};
+      const run={members:[{userId:"owner",resident:true}],watchers:[]};
+      const net={uuid:"Scene.net",flags:{"pneuma-nettools":{run,links:{architectureUuid:item.uuid,meatspaceSceneUuid:meat.uuid}}}};
+      item.flags["pneuma-nettools"]={architecture:{network:{playlistId:"music",keepPlaying:true}}};
+      window.fromUuidSync=()=>item;
+      game.scenes={viewed:net,contents:[meat,net]};
+      game.user={id:"gm",isGM:true};
+      const idle=selectedPlaylist();
+      run.members.push({userId:"runner"});
+      const active=selectedPlaylist();
+      game.scenes.viewed=meat;
+      const away=selectedPlaylist();
+      game.scenes.viewed=net;
+      game.user={id:"other",isGM:false};
+      const unrelated=selectedPlaylist();
+      return [idle,active,away,unrelated];
+    });
+    assert.deepEqual(results,[undefined,"music",undefined,undefined]);
   } finally {await browser.close();}
 });
 

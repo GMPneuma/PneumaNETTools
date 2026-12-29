@@ -80,7 +80,7 @@ export function selectedPlaylist() {
   const here=(typeof canvas!=="undefined" && canvas?.ready ? canvas.scene : null) ?? game.scenes?.viewed;
   if (!user || !here) return;
   const current=partyFor(here);
-  if (current && (current.watchers.includes(user) || current.members.some(m=>m.userId===user && !m.resident)))
+  if (current && (current.watchers.includes(user) || current.members.some(m=>!m.resident && (m.userId===user || game.user?.isGM))))
     return networkFor(here)?.playlistId;
   for (const net of activeScenes()) {
     if (linksFor(net)?.meatspaceSceneUuid!==here.uuid ||
