@@ -1664,8 +1664,8 @@ function restrictedFloorPath(scene:Scene,run:NetRun,rooms:ReturnType<typeof toke
 }
 
 // Foundry tests dragged tokens against the shared wall before the movement hooks.
-// Ignore only generated passage edges for the moving owner, leaving the wall intact.
-function ownerPassageEdge(
+// Owners and Demons bypass Passwalls for movement without unlocking them for others.
+function netPassageEdge(
   this:{config?:{type?:string;source?:{object?:{document?:TokenDocument}}}},
   wrapped:(edge:unknown,...args:unknown[])=>boolean,
   edge:{object?:{document?:WallDocument}},...args:unknown[]
@@ -1676,8 +1676,8 @@ function ownerPassageEdge(
     const wall=edge.object?.document;
     const passage=wall && netPassage(wall);
     if (scene && token.id && wall && wall.parent===scene &&
-      (netPassage(wall) || (wall.id && foundry.utils.getProperty(scene,path+".obstacle.doorId")===wall.id)) &&
-      (isResidentToken(scene,token) || partyFor(scene)?.members.some(m=>m.netOwner && m.avatarId===token.id)))
+      (passage || (wall.id && foundry.utils.getProperty(scene,path+".obstacle.doorId")===wall.id)) &&
+      (String(token.actor?.type)==="demon" || isResidentToken(scene,token) || partyFor(scene)?.members.some(m=>m.netOwner && m.avatarId===token.id)))
       return false;
     if (scene && token.id && passage && wall?.parent===scene) {
       const virtual=runnersFor(scene).find(member=>member.avatarId===token.id);
@@ -1693,7 +1693,7 @@ function ownerPassageEdge(
 export function registerNetMovementRestriction() {
   if (typeof globalThis.libWrapper?.register==="function" &&
       "_testEdgeInclusion" in CONFIG.Canvas.polygonBackends.move.prototype)
-    libWrapper.register(MODULE_ID,"CONFIG.Canvas.polygonBackends.move.prototype._testEdgeInclusion",ownerPassageEdge,"MIXED");
+    libWrapper.register(MODULE_ID,"CONFIG.Canvas.polygonBackends.move.prototype._testEdgeInclusion",netPassageEdge,"MIXED");
   Hooks.on("preMoveToken",(token,movement)=>{
     const scene=token.parent;
     const run=scene && runnersFor(scene).find(member=>member.avatarId===token.id);

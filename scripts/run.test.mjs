@@ -2498,7 +2498,7 @@ test("NetArch owners can defend together from the map and an unlinked Meatspace 
   assert.deepEqual(members().map(m=>m.avatarId),[second.id]);
 });
 
-for (const resident of [true,false]) test("Passwalls allow only the "+(resident?"resident":"jacked-in")+" NetArch owner through",async t=>{
+for (const resident of [true,false]) test("Passwalls allow Demons and the "+(resident?"resident":"jacked-in")+" NetArch owner through",async t=>{
   const {f,token,ns}=await ownerFixture(t);
   if (!resident) {
     f.row.initiative=13;
@@ -2527,6 +2527,14 @@ for (const resident of [true,false]) test("Passwalls allow only the "+(resident?
   assert.equal(collides(avatar),false);
   assert.equal(collides(avatar,wall,"sight"),true);
   assert.equal(collides(avatar,{parent:f.net,id:"normal",flags:{}}),true);
+  const imp={id:"imp",parent:f.net,actor:{type:"demon"}};
+  assert.equal(collides(imp),false);
+  assert.equal(collides(imp,wall,"sight"),true);
+  assert.equal(collides(imp,{parent:f.net,id:"normal",flags:{}}),true);
+  assert.equal(collides({...imp,actor:{type:"blackice"}}),true);
+  write(f.net,ns+"obstacle.doorId","passwall");
+  assert.equal(collides(imp,{parent:f.net,id:"passwall",flags:{}}),false);
+  delete flag(f.net,ns+"obstacle").doorId;
   if (resident) {
     assert.equal(collides(f.net.tokens.get(f.run.avatarId)),true);
     await assert.rejects(f.call(f.runner,"runActivity",f.net,{id:"move",target:"b"}),/Backdoor/);

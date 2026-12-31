@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4 - 2026-12-31
+
+- Demons can cross Passwalls without unlocking them for intruders. Ordinary walls and sight restrictions still apply.
+- Clicking a controlled camera or other linked device in the NET HUD now selects an owned token outside the runner’s sight. The HUD waits for Meatspace to load, retries a failed scene switch and rechecks control before focusing.
+
 ## 0.9.3 - 2026-12-29
 
 - Save Gremlin, Shade, Typhoid Mary and Watcher in NET Tools architecture slots without triggering Cyberpunk RED floor validation errors.

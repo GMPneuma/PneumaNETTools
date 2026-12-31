@@ -1308,10 +1308,38 @@ for (const companions of [false,true]) test("NetSpace opens standalone NET actio
     assert.equal((await turretArtwork.boundingBox()).width,(await file.locator("img").boundingBox()).width);
     assert.equal(await actionHud.getByRole("button",{name:"Elevator controls"}).count(),0);
     assert.equal(await doorControl.isDisabled(),true);
+    await page.evaluate(()=>{
+      const token=meat.tokens.find(t=>t.id==="turret").object;
+      token.isVisible=false;
+      token.control=({releaseOthers})=>{
+        window.selectedTurret=releaseOthers && canvas.ready && canvas.scene===meat;
+        token.isVisible=true;
+        return true;
+      };
+      canvas.scene=linkedNet;
+      window.originalView=meat.view;
+      window.switchAttempts=0;
+      meat.view=async()=>{
+        if (++window.switchAttempts===1) return;
+        canvas.scene=meat;
+        canvas.ready=false;
+        setTimeout(()=>{canvas.ready=true;},100);
+      };
+    });
     await turretControl.click();
     await page.waitForFunction(()=>window.pan?.scene==="body");
+    assert.equal(await page.evaluate(()=>window.switchAttempts),2);
     assert.deepEqual(await page.evaluate(()=>window.pan),{scene:"body",x:300,y:180,scale:1,duration:250});
     assert.equal(await page.evaluate(()=>window.selectedTurret),true);
+    await page.evaluate(()=>{
+      meat.view=originalView;
+      Object.assign(meat.tokens.find(t=>t.id==="turret").object,{isOwner:false,isVisible:false});
+      window.pan=null;
+      window.journalWarning=null;
+    });
+    await turretControl.click();
+    await page.waitForFunction(()=>window.journalWarning?.includes("ownership"),null,{timeout:2000});
+    assert.equal(await page.evaluate(()=>window.pan),null);
     await page.evaluate(async()=>{
       window.hiddenNetAvatar=linkedNet.tokens.get(run.avatarId);
       linkedNet.tokens.delete(run.avatarId);

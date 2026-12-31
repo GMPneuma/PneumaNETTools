@@ -242,6 +242,48 @@ function meatspaceRunner(scene:Scene,selected?:TokenDocument) {
     (user.isGM ? local.find(({scene,run})=>runFor(scene)?.id===run.id) ?? local[0] : undefined);
 }
 
+async function locateDevice(scene:Scene,runId:string,id:string) {
+  const linked=async()=>{
+    const run=runFor(scene,runId);
+    const claim=run?.session?.nodeControls?.find(node=>node.id===id && node.owner===run.id);
+    if (!claim) throw Error("You no longer control this node.");
+    const uuid=await controlDeviceUuid(scene,claim);
+    const device=uuid && physicalScene(scene)?.tokens.find(token=>token.uuid===uuid);
+    if (!device || isAP(device) || !device.parent || (device.hidden && !game.user?.isGM))
+      throw Error("The linked token is unavailable.");
+    return device;
+  };
+  const device=await linked();
+  const target=device.parent!;
+  await view(target);
+  const deadline=Date.now()+10000;
+  let retried=false;
+  while (!canvas?.ready || canvas.scene?.id!==target.id || !device.object) {
+    if (Date.now()>=deadline) {
+      if (canvas?.scene?.id!==target.id) throw Error("Could not switch to the linked token's scene.");
+      throw Error("The linked token hasn't finished loading. Try again.");
+    }
+    await new Promise(resolve=>setTimeout(resolve,50));
+    if (canvas?.ready && canvas.scene?.id!==target.id) {
+      if (retried) throw Error("Could not switch to the linked token's scene.");
+      retried=true;
+      await view(target);
+    }
+  }
+  // The node can change hands while the physical scene loads.
+  const current=await linked();
+  if (current.uuid!==device.uuid) throw Error("The linked token changed. Try again.");
+  if (!canvas?.ready || canvas.scene?.id!==target.id) throw Error("The active scene changed. Try again.");
+  const token=current.object;
+  if (!token) throw Error("The linked token is unavailable.");
+  // Another selected token can suppress the owned camera's sight until control switches.
+  if (token.isOwner) {
+    if (!token.layer?.active) token.layer?.activate();
+    if (token.control({releaseOthers:true})===false) throw Error("Could not select the linked token. Finish measuring or dragging and try again.");
+  } else if (!token.isVisible) throw Error("You cannot see the linked token. Ask the GM to check its ownership.");
+  await canvas.animatePan({...token.center,scale:Math.max(1,canvas.stage?.scale.x ?? 1),duration:250});
+}
+
 function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElement,closeSceneMenu:()=>void) {
   const panel=document.createElement("section");
   panel.id="pnt-net-action-hud";
@@ -512,18 +554,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
         link.append(name);
         link.onclick=async()=>{
           try {
-            const run=runFor(scene,displayed.id);
-            const claim=run?.session?.nodeControls?.find(claim=>claim.id===id && claim.owner===run.id);
-            if (!claim) throw Error("You no longer control this node.");
-            const uuid=await controlDeviceUuid(scene,claim);
-            const device=uuid && physicalScene(scene)?.tokens.find(token=>token.uuid===uuid);
-            if (!device || isAP(device) || !device.id || !device.parent || (device.hidden && !game.user?.isGM))
-              throw Error("The linked token is unavailable.");
-            await view(device.parent,device.id);
-            const token=device.object;
-            if (!canvas?.ready || canvas.scene!==device.parent || !token?.isVisible)
-              throw Error("The linked token is outside your current vision.");
-            await canvas.animatePan({...token.center,scale:Math.max(1,canvas.stage?.scale.x ?? 1),duration:250});
+            await locateDevice(scene,displayed.id,id);
           } catch (error) {ui.notifications?.warn(error instanceof Error ? error.message : String(error));}
         };
       }
