@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.9 - 2027-01-01
+
+- Each new Jack In, including Stealth Jack In, starts with the equipped cyberdeck's installed programs derezzed. Switching views keeps active programs running.
+- Failed connections restore the previous program states. The reset costs no extra NET Actions, restores no REZ and causes no Reflector damage.
+
 ## 0.9.8 - 2027-01-01
 
 - Minor font adjustment only. NetArch editor headings now use the surrounding interface font.

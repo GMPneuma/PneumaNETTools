@@ -293,6 +293,48 @@ test("timed EMP queues unsafe exit once, waits for pending checks and resolves e
   assert.equal(f.run,null);
 });
 
+for(const action of ["join","joinStealth"])test(action+" starts with a clean deck and preserves active programs on a duplicate join",async t=>{
+  const f=await fixture(t);
+  globalThis.Roll=class {async evaluate(){return {total:7};}};
+  globalThis.document={createElement:()=>({textContent:"",outerHTML:"<p></p>",append(){},setAttribute(){}})};
+  globalThis.ChatMessage={create:async()=>({})};
+  const programs=["booster","defender","antipersonnelattacker","blackice"].map((type,i)=>({
+    id:"p"+i,name:i===1?"Reflector":"Program "+i,system:{class:type,isRezzed:true,rez:{value:2}},update:documentUpdate
+  }));
+  const idle={id:"idle",system:{isRezzed:false},update:()=>assert.fail("already inactive")};
+  const spare={id:"spare",type:"program",system:{isRezzed:true}};
+  f.actor.items.set(spare.id,spare);
+  f.actor.getEquippedCyberdeck().getInstalledItems=type=>type==="program"?[...programs,idle]:[];
+  await f.command(f.runner,action,f.body,f.ap);
+  assert.ok(programs.every(p=>!p.system.isRezzed && p.system.rez.value===2));
+  assert.equal(spare.system.isRezzed,true);
+  assert.equal(f.remaining,action==="join"?2:1);
+  programs[0].system.isRezzed=true;
+  await assert.rejects(f.command(f.runner,"join",f.body,f.ap),/Jack out/);
+  assert.equal(programs[0].system.isRezzed,true);
+  await f.command(f.runner,"out");
+  f.combat.nextTurn();f.combat.nextTurn();
+  programs[0].system.isRezzed=true;
+  await f.command(f.runner,action,f.body,f.ap);
+  assert.equal(programs[0].system.isRezzed,false,"rejoining starts fresh");
+});
+
+test("failed Jack In restores the old deck and rejects a cancelled program write",async t=>{
+  const f=await fixture(t);
+  const first={id:"a",system:{isRezzed:true},update:documentUpdate};
+  const second={id:"b",system:{isRezzed:true},update:async()=>{}};
+  f.actor.getEquippedCyberdeck().getInstalledItems=type=>type==="program"?[first,second]:[];
+  await assert.rejects(f.command(f.runner,"join",f.body,f.ap),/isRezzed/);
+  assert.equal(first.system.isRezzed,true);
+  assert.equal(f.run,null);
+  second.update=documentUpdate;
+  f.net.update=async()=>{};
+  await assert.rejects(f.command(f.runner,"join",f.body,f.ap),/did not save/);
+  assert.ok(first.system.isRezzed && second.system.isRezzed);
+  assert.equal(f.net.tokens.size,0);
+  assert.equal(flag(f.row,"flags.pneuma-nettools.actions"),undefined);
+});
+
 test("Hummingbird grants one extra NET Action on each turn",async t=>{
   const f=await fixture(t);
   f.actor.getEquippedCyberdeck().name="Hummingbird";
@@ -1282,9 +1324,11 @@ test("Portal lets one runner cross a closed Password and traps them if it derezz
   const beyond={id:"beyond",parentId:"entry",x:400,y:100,bounds:[300,0,600,300]};
   write(f.net,ns+"runMap",{entryId:entry.id,rooms:[entry,beyond]});
   f.net.tiles.clear();
-  const portal={id:"portal",name:"Portal",system:{class:"booster",isRezzed:true}};
+  const portal={id:"portal",name:"Portal",system:{class:"booster",isRezzed:true},update:documentUpdate};
   f.actor.getEquippedCyberdeck().getInstalledItems=()=>[portal];
   await f.command(f.runner,"join",f.body,f.ap);
+  assert.equal(portal.system.isRezzed,false);
+  portal.system.isRezzed=true;
   const run=f.run;
   const avatar=f.net.tokens.get(run.avatarId);
   const password={id:"password",x:100,y:100,width:100,height:100,flags:{"pneuma-nettools":{generated:{kind:"password",floorId:entry.id}}}};
@@ -1392,6 +1436,8 @@ test("Swarm redirects an activated Booster until the victim's turn and Possessor
   const deck={id:"victim-deck",type:"cyberdeck",system:{equipped:"equipped"},getInstalledItems:()=>worm.deleted ? [] : [worm]};
   const actor={id:"victim",uuid:"Actor.victim",items:new Collection([deck]),getEquippedCyberdeck:()=>deck};
   await f.command(f.runner,"join",f.body,f.ap);
+  assert.equal(possessor.system.isRezzed,false);
+  possessor.system.isRezzed=true;
   const controller=f.run.id;
   const target={id:"victim",uuid:"Scene.net.Token.victim",actor,parent:f.net};
   f.net.tokens.set(target.id,target);

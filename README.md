@@ -24,6 +24,8 @@ Open **NETTools** from Token Controls or **Open NETTools** in the module setting
 | **Unlink** | Disconnects the NET map from meatspace and keeps the item and map. If runners are connected, the GM must confirm that they will be disconnected. |
 | **Delete** | After confirmation, disconnects runners and deletes the NetArch item and its NET scene. |
 
+Each successful Jack In, including Stealth Jack In, starts with all programs on the runner's equipped cyberdeck derezzed. Switching views keeps running programs active. Jack In does not restore lost REZ.
+
 For direct entry, enable **Allow Jack In** and turn off **Require AP**. Select the Netrunner's token on the linked meatspace scene, then click **Jack In** on that NetArch's dashboard card. Players and GMs can both use this route.
 
 ## Access Points and Scanner

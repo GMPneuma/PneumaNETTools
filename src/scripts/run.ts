@@ -682,6 +682,7 @@ async function join(scene: Scene, requester: User, command: Command) {
       combatantId: row?.id ?? null, opened: false, watchers: party?.watchers.filter(id=>id!==user.id) ?? [], grants: foundry.utils.deepClone(party?.grants ?? [])};
     const owners:Awaited<ReturnType<typeof ownerMember>>[]=[];
     let added:Combatant|undefined;
+    const resetPrograms:Item[]=[];
     const previousBudget=finishing && structuredClone(budget(finishing));
     try {
       if (finishing && active && row) {
@@ -721,6 +722,13 @@ async function join(scene: Scene, requester: User, command: Command) {
       const members=[...previous.filter(member=>!member.resident),memberOf(run),
         ...previous.filter(member=>member.resident),...owners.map(owner=>owner.member)];
       const enteredFloors=floor && !netOwner ? [floor.id] : [];
+      // Clear sheet state before publishing membership. This is not a combat
+      // derez: no Reflector backlash, REZ repair, or deletion of previous tokens.
+      for (const program of installedPrograms(body.actor)) {
+        if (!activeProgram(program)) continue;
+        resetPrograms.push(program);
+        await saveChecked(program,{"system.isRezzed":false});
+      }
       verifyEntry();
       if (owners.length && active?.started && active.round===round && active.combatant?.id===current)
         command.turnKey=turnKey(active);
@@ -730,6 +738,9 @@ async function join(scene: Scene, requester: User, command: Command) {
       const saved=partyFor(scene)?.members.find(member=>member.id===id);
       if (saved?.avatarId!==avatar.id || !saved) throw Error("Foundry did not save the runner connection.");
     } catch (error) {
+      for (const program of resetPrograms) {
+        if (!activeProgram(program)) await saveChecked(program,{"system.isRezzed":true}).catch(console.error);
+      }
       if (finishing && row) await saveChecked(row,previousBudget ? {[ledgerPath]:previousBudget} : {[path+".-=actions"]:null}).catch(console.error);
       if (added?.id && combat) await combat.deleteEmbeddedDocuments("Combatant",[added.id]);
       for (const owner of owners) await owner.rollback();
