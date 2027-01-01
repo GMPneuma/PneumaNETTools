@@ -28,7 +28,7 @@ try {
   window.FormApplication=class{activateListeners(){} render(){}};
   window.game={user:{isGM:true},settings:{get:()=>({entries:types})}};
   window.foundry={utils:{randomID:()=> 'new'}};
-  window.FilePicker=class{constructor(options){this.options=options}async render(){this.options.callback('modules/pneuma-nettools/assets/turret.svg')}};
+  window.FilePicker=class{constructor(options){this.options=options}async render(){window.pickerType=this.options.type;this.options.callback('modules/pneuma-nettools/assets/turret.svg')}};
   const {APTypeManager}=await import('/modules/pneuma-nettools/scripts/netarch/type-manager.js');
   game.user.id='gm';game.users={};
   game.settings.set=async(_module,key,value)=>{window.typeWrites.push({key,value});game.settings.get=()=>value;};
@@ -54,6 +54,7 @@ try {
  await row.locator('[data-field=img]').fill('modules/pneuma-nettools/assets/door.svg');
  assert.match(await row.locator('img').getAttribute('src'),/door.svg$/);
  await row.locator('button').click();assert.match(await row.locator('img').getAttribute('src'),/turret.svg$/);
+ assert.equal(await page.evaluate(()=>window.pickerType),'imagevideo');
  await page.evaluate(()=>manager.capture(document.querySelector('form')));
  assert.match(await page.evaluate(()=>manager.types[1].img),/turret.svg$/);
  await row.locator('[data-field=img]').fill('modules/pneuma-nettools/assets/camera.svg');

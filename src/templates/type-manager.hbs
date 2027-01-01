@@ -4,7 +4,7 @@
   <div class="ap-types-list">
     {{#each types}}<div class="ap-type-row" data-type-row="{{id}}">
       <input type="checkbox" data-field="enabled" aria-label="Enable {{label}}" {{#if enabled}}checked{{/if}}>
-      <img class="ap-type-preview" src="{{img}}" alt="{{label}} icon">
+      <span class="ap-type-preview"></span>
       <input type="text" data-field="label" aria-label="Type name" value="{{label}}" maxlength="80" required>
       <div class="ap-type-image"><input type="text" data-field="img" aria-label="Artwork path" value="{{img}}" title="{{img}}" spellcheck="false" required><button type="button" data-action="browse-type" title="Choose artwork" aria-label="Choose artwork"><i class="fas fa-folder-open"></i></button></div>
     </div>{{/each}}

@@ -78,7 +78,7 @@ function coreObject(id: string, label: string, image: string, details: CatalogFi
 export function catalogChoiceInput(field: CatalogField, value: string | number): HTMLSelectElement {
   const select = document.createElement("select");
   const choices = field.choices ?? {};
-  select.add(new Option("Unspecified", ""));
+  if (field.key !== "playerMovement") select.add(new Option("Unspecified", ""));
   for (const [key, label] of Object.entries(choices)) select.add(new Option(label, key));
   const current = String(value);
   if (current && !Object.hasOwn(choices, current)) select.add(new Option(current + " (saved)", current));
@@ -141,7 +141,10 @@ function blackIce(name: string): CatalogEntry {
 export const DEFAULT_OBJECTS: CatalogEntry[] = [
   coreObject("password", "Password", "Password"),
   coreObject("file", "File", "File", [instanceField("journalPageUuid","Link to Journal Page")]),
-  coreObject("controlnode", "Control Node", "ControlNode", [instanceField("tokenUuid", "Link to Token")]),
+  coreObject("controlnode", "Control Node", "ControlNode", [
+    instanceField("tokenUuid", "Link to Token"),
+    {...instanceField("playerMovement","Player Movement"), choices:{fixed:"Fixed",rotate:"Rotate Only",unrestricted:"Unrestricted"}},
+  ]),
   ...["Black ICE", "Asp", "Dragon", "Giant", "Hellhound", "Killer", "Kraken", "Liche", "Raven", "Sabertooth", "Scorpion", "Skunk", "Wisp"].map(blackIce),
   ...["Gremlin","Shade","Typhoid Mary","Watcher"].map(name=>{
     const kind=name.toLowerCase().replaceAll(" ","-");

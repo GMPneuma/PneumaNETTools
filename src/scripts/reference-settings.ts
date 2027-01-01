@@ -214,7 +214,7 @@ export function referencePanel(key:CatalogKey, changed:()=>void) {
     artField?.replaceChildren(...(entry && !locked ? [artwork(entry.art ?? undefined,fallbackArtwork,value=>{
       entry.art=value ?? null;
       changed();
-    },false,"Choose program artwork")] : []));
+    },false,"Choose program artwork","image")] : []));
     mechanics.replaceChildren(...(entry && !locked ? [mechanicsEditor(entry,program,changed)] : []));
   };
   const drawList=()=>{

@@ -299,6 +299,22 @@ test("GM repairs inherited object portraits in place without touching custom art
 const kind=t=>get(t,prefix+"generatedObject.kind") ?? get(t,prefix+"generated.kind");
 const rootIn=scene=>scene.tokens.find(t=>get(t,prefix+"generatedRoot.kind")==="root");
 
+test("WebM artwork survives save and rebuild without assigning videos to actor portraits",async()=>{
+  const {arch,net}=fixture();
+  const rootArt="worlds/test/root.webm", node="worlds/test/node.WEBM?rev=2", file="worlds/test/file.webm";
+  game.settings={get:(_id,key)=>key==="objectCatalog"?{rootArt,custom:[],overrides:{file:{art:file}}}:undefined};
+  const draft=readArchitecture(arch);
+  draft.floors[0].objects[0].kind="controlnode";
+  draft.floors[0].objects[0].properties.artwork=node;
+  await saveArchitecture(arch,draft);
+  await rebuildNetSpaceScene(net,arch);
+  for(const [token,path] of [[rootIn(net),rootArt],[net.tokens.find(t=>kind(t)==="controlnode"),node],[net.tokens.find(t=>kind(t)==="file"),file]]){
+    assert.equal(token.texture.src,path);
+    assert.equal(token.delta.img,undefined);
+  }
+  assert.ok(game.actors.every(actor=>!actor.img.toLowerCase().includes(".webm")));
+});
+
 test("saving preserves active runs and open gates until an explicit rebuild, which preserves manually placed actors",async()=>{
   const {arch,net,other,body}=fixture();
   const ice=actor(1,12), demon=actor(0,17), physical=actor(2,12);

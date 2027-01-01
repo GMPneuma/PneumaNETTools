@@ -37,7 +37,8 @@ test("GM transfers existing APs and settings once, preserving newer values and d
 });
 
 test("NetArch placement targets the physical map, links a hidden token, and supports Escape", async () => {
-  environment();
+  const {values}=environment();
+  values.set("apTypes",{entries:[{id:"camera",label:"Camera",img:"camera.webm",enabled:true}]});
   const physical = makeScene();
   physical.uuid = "Scene.map";
   const architecture = {uuid:"Item.arch",name:"Tower"};
@@ -67,6 +68,7 @@ test("NetArch placement targets the physical map, links a hidden token, and supp
   const [token] = tokens;
   assert.equal(token.flags[net].netarch,architecture.uuid);
   assert.equal(token.flags[net].type,"camera");
+  assert.equal(token.texture.src,"camera.webm");
   assert.equal(token.hidden,true);
   assert.equal(token.actorLink,false);
   assert.equal(token.flags[net].discovery.revealed,false);

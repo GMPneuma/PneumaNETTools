@@ -6,7 +6,7 @@ import type { NetRun } from "./run-party.js";
 import { isAP } from "./netarch/model.js";
 
 type Grant = {actorId:string; userId:string; previous:number|null};
-export type NodeControl = {id:string; name?:string; owner?:string; total?:number; lastTurn?:string; grant?:Grant; deviceUuid?:string};
+export type NodeControl = {id:string; playerMovement?:"fixed"|"rotate"|"unrestricted"; name?:string; owner?:string; total?:number; lastTurn?:string; grant?:Grant; deviceUuid?:string};
 
 function otherGrants(scene:Scene) {
   return Array.from(activeScenes()).flatMap(other=>other===scene ? [] : partyFor(other)?.shared?.nodeControls ?? []);

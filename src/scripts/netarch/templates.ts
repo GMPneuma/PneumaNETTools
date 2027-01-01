@@ -1,5 +1,6 @@
+import {isTokenVideo} from "../token-artwork.js";
 import { accessPointTypes, typeImage } from "./types.js";
-import { MODULE_ID, SYSTEM_ID } from "./constants.js";
+import { MODULE_ID, SYSTEM_ID, iconPath } from "./constants.js";
 import { apData, freshAP, isAP } from "./model.js";
 import {ensureNETToolsFolder, WORLD_FOLDERS} from "./world-folders.js";
 
@@ -23,7 +24,7 @@ async function provision() {
   // createDocuments uses the native data model without CPRContainerActor.create's shop defaults.
   await Actor.createDocuments(missing.map((type) => ({
     name: `AP — ${type.label}`, type: "container", folder: folder.id,
-    img: typeImage(type.id), system: {}, items: [], ownership: { default: 0 },
+    img: isTokenVideo(type.img) ? iconPath("generic") : type.img, system: {}, items: [], ownership: { default: 0 },
     flags: { [MODULE_ID]: { templateType: type.id }, [SYSTEM_ID]: { "container-type": "custom" } },
     prototypeToken: {
       name: type.label, actorLink: false, appendNumber: true, width: 0.5, height: 0.5,

@@ -47,6 +47,9 @@ async function mountEditor(page, {open = true} = {}) {
     if (pathname === "/modules/pneuma-nettools/assets/archive-background-preview.webp") {
       return route.fulfill({body:await readFile(new URL("assets/archive-background-preview.webp",dist)),contentType:"image/webp"});
     }
+    if (pathname === "/worlds/test/node.WEBM") {
+      return route.fulfill({body:await readFile(new URL("assets/net-actors/art/BlackICE/asp.webm",dist)),contentType:"video/webm"});
+    }
     if (pathname.startsWith("/scripts/") || pathname.startsWith("/styles/")) {
       return route.fulfill({
         body: await readFile(new URL(pathname.slice(1), dist)),
@@ -615,7 +618,7 @@ test("NET Architecture editor edits real catalog objects, branches, Root and imp
         await page.keyboard.press("Enter");
       } else await artPreview.click();
       const opened = await page.evaluate(() => ({type: artPicker.type, current: artPicker.current}));
-      assert.deepEqual(opened, {type: "image", current: from});
+      assert.deepEqual(opened, {type: "imagevideo", current: from});
       await page.evaluate(path => {artPicker.callback(path); window.artPicker = null;}, to);
       assert.ok((await artPreview.getAttribute("src")).endsWith(to));
     };
@@ -946,11 +949,16 @@ test("catalog defaults and placed architecture objects keep separate fields and 
     const stockArt = "systems/cyberpunk-red-core/tiles/netarch/WebP/";
     const pickArt = async (scope, label, path) => {
       await scope.getByRole("button", {name:label, exact:true}).click();
+      assert.equal(await page.evaluate(()=>window.artPicker.type),"imagevideo");
       await page.evaluate(path => window.artPicker.callback(path), path);
     };
-    const imagePath = card => card.getByRole("button", {name:"Choose artwork for this object"}).locator("img").getAttribute("src");
-    await pickArt(first, "Choose artwork for this object", stockArt + "File.webp");
-    assert.equal(await imagePath(first), stockArt + "File.webp");
+    const imagePath = card => card.getByRole("button", {name:"Choose artwork for this object"}).locator("img,video").getAttribute("src");
+    const videoPath = "worlds/test/node.WEBM?rev=3#t=0.1";
+    await pickArt(first, "Choose artwork for this object", videoPath);
+    assert.equal(await imagePath(first), videoPath);
+    const preview=first.locator(".net-catalog-thumbnail video");
+    await preview.evaluate(video=>video.play());
+    assert.ok(await preview.evaluate(video=>video.videoWidth>0 && video.muted && video.autoplay && video.playsInline && video.loop));
     assert.equal(await imagePath(other), stockArt + "ControlNode.webp");
     const tokenField = card => card.getByRole("combobox",{name:"Link to Token",exact:true});
     assert.equal(await tokenField(first).isDisabled(),true);
@@ -965,7 +973,11 @@ test("catalog defaults and placed architecture objects keep separate fields and 
         find(test){return this.contents.find(test);}};
       await editor.render();
     });
-    assert.deepEqual(await placedFields(first), ["dv", "name", "tokenUuid"]);
+    assert.deepEqual(await placedFields(first), ["dv", "name", "playerMovement", "tokenUuid"]);
+    const movement=card=>card.getByRole("combobox",{name:"Player Movement"});
+    assert.deepEqual(await movement(first).locator("option").allTextContents(),["Fixed","Rotate Only","Unrestricted"]);
+    assert.equal(await movement(first).inputValue(),"rotate");
+    await movement(first).selectOption("fixed");
     assert.equal(await first.getByLabel("DV").inputValue(), "10");
     await first.getByLabel("Name", {exact:true}).fill("Lobby terminal");
     await first.getByLabel("DV").fill("12");
@@ -985,7 +997,7 @@ test("catalog defaults and placed architecture objects keep separate fields and 
     await button("Save").click();
     await page.getByRole("status").getByText("Saved", {exact: true}).waitFor();
     await page.evaluate(async () => { await editor.close(); await openEditor(); });
-    assert.equal(await imagePath(first), stockArt + "File.webp");
+    assert.equal(await imagePath(first), videoPath);
     assert.equal(await first.getByLabel("DV").inputValue(), "12");
     assert.equal(await discovery.inputValue(),"JournalEntry.records.JournalEntryPage.notes");
     assert.equal(await page.getByLabel("Pathfinder DV").inputValue(),"9");
@@ -999,6 +1011,8 @@ test("catalog defaults and placed architecture objects keep separate fields and 
     await journal.selectOption("");
     assert.equal(await journal.inputValue(),"");
     assert.equal(await tokenField(first).inputValue(),"Scene.meat.Token.cam");
+    assert.equal(await movement(first).inputValue(),"fixed");
+    assert.equal(await movement(other).inputValue(),"rotate");
     assert.equal(await tokenField(other).inputValue(),"");
     assert.equal(await file.getByLabel("Description").count(),0);
     await button("Catalog").click();
@@ -1009,7 +1023,7 @@ test("catalog defaults and placed architecture objects keep separate fields and 
     await other.locator('img[src$="Imp.webp"]').waitFor();
     assert.equal(await first.getByLabel("DV").inputValue(),"12");
     assert.equal(await other.getByLabel("DV").inputValue(),"10");
-    assert.equal(await imagePath(first), stockArt + "File.webp");
+    assert.equal(await imagePath(first), videoPath);
     await first.getByRole("button", {name:"Use catalog artwork"}).click();
     assert.equal(await imagePath(first), stockArt + "Imp.webp");
     await button("Save").click();
@@ -1017,6 +1031,12 @@ test("catalog defaults and placed architecture objects keep separate fields and 
     await page.evaluate(async () => {await editor.close(); await openEditor();});
     assert.equal(await imagePath(first), stockArt + "Imp.webp");
     assert.equal(await first.getByRole("button", {name:"Use catalog artwork"}).count(), 0);
+    await page.evaluate(async()=>{
+      await editor.close();
+      for(const slot of item.flags["pneuma-nettools"].architecture.floors[0].slots) delete slot.properties.playerMovement;
+      await openEditor();
+    });
+    assert.equal(await movement(first).inputValue(),"unrestricted");
 
     for(let i=1;i<7;i++)await button("Add floor").click();
     await button("Floor 2A").click();
@@ -1369,7 +1389,8 @@ test("editor header edits the item and opens only its associated NET scene",asyn
     await page.waitForFunction(()=>document.querySelector(".pnt-background-preview img")?.naturalWidth===256);
     const rootArt=button("Change Root image");
     await rootArt.click();
-    await page.evaluate(()=>artPicker.callback("worlds/test/root.webp"));
+    await page.evaluate(()=>artPicker.callback("worlds/test/node.WEBM"));
+    assert.equal(await rootArt.locator("video").count(),1);
     assert.equal(await shell.getByLabel("Grid color").count(),0);
     assert.equal(await shell.getByLabel("Starting side").count(),0);
     const art=button("Change NetArch item image");
@@ -1392,7 +1413,7 @@ test("editor header edits the item and opens only its associated NET scene",asyn
     await button("Save").click();
     await page.waitForFunction(()=>item.name==="Lobby Net" && item.img==="worlds/test/lobby.webp");
     assert.equal(await page.evaluate(()=>item.flags["pneuma-nettools"].architecture.network.color),"#168a75");
-    assert.equal(await page.evaluate(()=>item.flags["pneuma-nettools"].architecture.rootArt),"worlds/test/root.webp");
+    assert.equal(await page.evaluate(()=>item.flags["pneuma-nettools"].architecture.rootArt),"worlds/test/node.WEBM");
     assert.equal(await page.evaluate(()=>netLogo()),"worlds/test/lobby.webp");
     const header=await shell.locator(".pnt-editor-toolbar").boundingBox();
     assert.ok(header.height<=64,"the full desktop header fits in a compact strip");

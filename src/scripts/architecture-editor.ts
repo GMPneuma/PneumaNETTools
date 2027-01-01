@@ -1,3 +1,4 @@
+import {tokenArtwork} from "./token-artwork.js";
 import { confirmAction } from "./confirmation.js";
 import { discoveryFor, saveDiscovery } from "./pathfinder.js";
 import { isCrewJournal } from "./journal-pages.js";
@@ -115,6 +116,8 @@ function propertyValue(object: FloorObject, field: CatalogField): string | numbe
   if (field.key === "dv") return object.dv === "N/A" ? "" : object.dv;
   if (field.key === "description") return object.description;
   if (field.key === "blackice") return object.blackice;
+  // Existing placements predate movement limits.
+  if (field.key === "playerMovement") return object.properties.playerMovement ?? "unrestricted";
   if (!field.instanceOnly && field.initial !== "") return field.initial;
   return object.properties[field.key] ?? "";
 }
@@ -632,7 +635,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
         continue;
       }
       const label = node("label", "pnt-property");
-      label.classList.toggle("pnt-wide", field.type === "multiline" || field.key==="journalPageUuid" || field.key==="tokenUuid");
+      label.classList.toggle("pnt-wide", field.type === "multiline" || field.key==="journalPageUuid" || field.key==="tokenUuid" || field.key==="playerMovement");
       label.append(node("span", "", field.label), this.propertyInput(object, field));
       fields.append(label);
       if (field.key === "name" && iceActor) {
@@ -745,7 +748,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
     detail.append(this.slots(floor, catalog));
     if (this.draft.rootId === floor.id) {
       const root = node("div", "pnt-root");
-      root.append(art(this.draft.rootArt || rootArtwork(), "pnt-root-art"), node("strong", "", "Root"));
+      root.append(tokenArtwork(this.draft.rootArt || rootArtwork(), "pnt-root-art"), node("strong", "", "Root"));
       detail.append(root);
     } else if (rootCandidates(this.draft).some(candidate => candidate.id === floor.id)) {
       more.append(button("Set as Root", "fa-diagram-project", () => void this.act(async () => {
@@ -934,8 +937,7 @@ class ArchitectureEditor extends foundry.applications.api.ApplicationV2 {
       if (!this.rendered || draft !== this.draft) return;
       draft.rootArt = path ?? "";
       this.changed();
-      const marker = this.element.querySelector<HTMLImageElement>(".pnt-root-art");
-      if (marker) marker.src = path || rootArtwork();
+      this.element.querySelector(".pnt-root-art")?.replaceWith(tokenArtwork(path || rootArtwork(),"pnt-root-art"));
     },true,"Change Root image"));
     return section;
   }

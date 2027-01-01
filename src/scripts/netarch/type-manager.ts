@@ -1,3 +1,4 @@
+import {tokenArtwork} from "../token-artwork.js";
 import {saveSetting} from "../gm-edits.js";
 import {SceneWindow} from "./scene-window.js";
 import type {APType} from "./data.js";
@@ -32,17 +33,20 @@ export class APTypeManager extends SceneWindow {
       this.render(false);
     });
     const preview = (input: HTMLInputElement) => {
-      const image = input.closest<HTMLElement>("[data-type-row]")!.querySelector<HTMLImageElement>(".ap-type-preview")!;
-      image.src = input.value.trim() || iconPath("generic");
+      const row = input.closest<HTMLElement>("[data-type-row]")!;
+      const label = row.querySelector<HTMLInputElement>('[data-field="label"]')!.value + " icon";
+      const media = tokenArtwork(input.value.trim() || iconPath("generic"),"ap-type-preview",label);
+      media.addEventListener("error", () => media.replaceWith(tokenArtwork(iconPath("generic"),"ap-type-preview",label)), {once:true});
+      row.querySelector(".ap-type-preview")!.replaceWith(media);
       input.title = input.value;
     };
-    root.querySelectorAll<HTMLInputElement>('[data-field="img"]').forEach(input => input.addEventListener("input", () => preview(input)));
-    root.querySelectorAll<HTMLImageElement>(".ap-type-preview").forEach(image => image.addEventListener("error", () => {
-      if(image.getAttribute("src") !== iconPath("generic"))image.src = iconPath("generic");
-    }));
+    root.querySelectorAll<HTMLInputElement>('[data-field="img"]').forEach(input => {
+      preview(input);
+      input.addEventListener("input", () => preview(input));
+    });
     root.querySelectorAll<HTMLInputElement>('[data-action="browse-type"]').forEach((button) => button.addEventListener("click", () => {
       const input = button.closest<HTMLElement>("[data-type-row]")!.querySelector<HTMLInputElement>('[data-field="img"]')!;
-      const picker = new (foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker)({ type: "image", current: input.value, callback: (path) => { input.value = path; preview(input); } });
+      const picker = new (foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker)({ type: "imagevideo", current: input.value, callback: (path) => { input.value = path; preview(input); } });
       void picker.render({force: true}).catch(error => ui.notifications?.error(String(error.message ?? error)));
     }));
   }

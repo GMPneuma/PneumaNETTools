@@ -1714,11 +1714,27 @@ function netPassageEdge(
   return wrapped(edge,...args);
 }
 
+// Actor ownership may cover other placements. Only restrict the linked
+// Meatspace token for the player who currently holds the node.
+function deviceMovementBlocked(token:TokenDocument,rotationOnly=false) {
+  const user=game.user;
+  if (!user || user.isGM || !token.parent) return false;
+  for (const scene of activeScenes()) {
+    if (linksFor(scene)?.meatspaceSceneUuid!==token.parent.uuid) continue;
+    const party=partyFor(scene);
+    if (party?.shared?.nodeControls?.some(claim=>
+      claim.deviceUuid===token.uuid && (claim.playerMovement==="fixed" || (!rotationOnly && claim.playerMovement==="rotate")) &&
+      party.members.some(member=>member.id===claim.owner && member.userId===user.id))) return true;
+  }
+  return false;
+}
+
 export function registerNetMovementRestriction() {
   if (typeof globalThis.libWrapper?.register==="function" &&
       "_testEdgeInclusion" in CONFIG.Canvas.polygonBackends.move.prototype)
     libWrapper.register(MODULE_ID,"CONFIG.Canvas.polygonBackends.move.prototype._testEdgeInclusion",netPassageEdge,"MIXED");
   Hooks.on("preMoveToken",(token,movement)=>{
+    if (deviceMovementBlocked(token)) return false;
     const scene=token.parent;
     const run=scene && runnersFor(scene).find(member=>member.avatarId===token.id);
     if (!scene || !run) return;
@@ -1736,6 +1752,10 @@ export function registerNetMovementRestriction() {
     }
   });
   Hooks.on("preUpdateToken", (token, changes) => {
+    const moving=(changes.x!=null && changes.x!==token.x) || (changes.y!=null && changes.y!==token.y) ||
+      (changes.elevation!=null && changes.elevation!==token.elevation);
+    const rotating=changes.rotation!=null && changes.rotation!==token.rotation;
+    if ((moving || rotating) && deviceMovementBlocked(token,!moving)) return false;
     if (changes.x===undefined && changes.y===undefined && changes.elevation===undefined) return;
     const scene = token.parent;
     const run = scene && runnersFor(scene).find(member=>member.avatarId===token.id);

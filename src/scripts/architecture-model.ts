@@ -89,7 +89,8 @@ export function needsRebuild(scene:Scene,item:Item,draft=readArchitecture(item))
 export function newFloorObject(entry: CatalogEntry): FloorObject {
   return {
     id: foundry.utils.randomID(), kind: entry.id, dv: String(entry.fields.find(field => field.key === "dv")?.initial || "N/A"),
-    description: "", blackice: entry.native?.blackice ?? "--", properties: {},
+    description: "", blackice: entry.native?.blackice ?? "--",
+    properties: (entry.template ?? entry.id) === "controlnode" ? {playerMovement:"rotate"} : {},
   };
 }
 

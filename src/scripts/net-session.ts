@@ -812,7 +812,10 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
         }
         else if (outcome.operation==="claimNode" && control && target.id && !isDevice && check!==undefined) {
           const {grant,reveal}=await preparePlayerControl(scene,run,target.tokenUuid,state.nodeControls);
-          const claim={id:target.id,name:target.name,owner:run.id,total:check,deviceUuid:target.tokenUuid ?? "",...(grant ? {grant} : {})};
+          const movement=target.stats?.playerMovement;
+          const claim:NodeControl={id:target.id,name:target.name,owner:run.id,total:check,
+            playerMovement:movement==="fixed" || movement==="rotate" ? movement : "unrestricted",
+            deviceUuid:target.tokenUuid ?? "",...(grant ? {grant} : {})};
           if (node) {
             delete node.grant;
             Object.assign(node,claim);

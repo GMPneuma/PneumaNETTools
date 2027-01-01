@@ -1,5 +1,5 @@
 import {remoteGM,forward} from "./gm-edits.js";
-import { catalogActor, catalogEntryForToken, CUSTOM_ART, isIceEntry, objectCatalog, rootArtwork } from "./architecture-catalog.js";
+import { catalogActor, catalogEntryForToken, CUSTOM_ART, ROOT_ART, isIceEntry, objectCatalog, rootArtwork } from "./architecture-catalog.js";
 import { archiveBackground, archiveBackgrounds, backgroundChoices, meatspaceBackgroundFlag, meatspaceBackgroundSource, systemBackgrounds } from "./architecture-backgrounds.js";
 import { physicalScene } from "./access.js";
 import { exploredFog, seedNetExploration } from "./architecture-fog.js";
@@ -127,7 +127,7 @@ async function netObjectActor(template: "rootTemplate" | "objectTemplate"): Prom
   const root = template==="rootTemplate";
   const work = (async () => {
     const [actor] = await Actor.createDocuments([{
-      name:root ? "NET Root" : "NET Object", type:"container", img:root ? rootArtwork() : CUSTOM_ART,
+      name:root ? "NET Root" : "NET Object", type:"container", img:root ? objectPortrait(rootArtwork()) ?? ROOT_ART : CUSTOM_ART,
       folder:findNETToolsFolder("Actor")?.id ?? null,
       flags:{"pneuma-nettools":{[template]:true},"cyberpunk-red-core":{"container-type":"custom"}},
       system:{}, items:[], ownership:{default:CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE},

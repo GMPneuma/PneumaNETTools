@@ -33,7 +33,10 @@ export async function placeAccessPoint(net:Scene,architecture:Item) {
     const pos=canvas.canvasCoordinatesFromClient({x:event.clientX,y:event.clientY});
     const create=async()=>{
       const half=scene.grid.size/4;
+      // A template may predate a type's artwork selection. Leave the Actor intact.
+      const art=game.settings?.get(MODULE_ID,"apTypes")?.entries?.find(entry=>entry.id===type)?.img;
       const token=await actor.getTokenDocument({x:pos.x-half,y:pos.y-half,actorLink:false,hidden:true,
+        ...(art ? {texture:{src:art}} : {}),
         flags:{[MODULE_ID]:freshAP(type,architecture.uuid)}});
       const [placed]=await scene.createEmbeddedDocuments("Token",[token.toObject()]);
       if(!placed) throw Error("Access Point placement was cancelled.");

@@ -1,3 +1,4 @@
+import {tokenArtwork} from "./token-artwork.js";
 import {activeScenes} from "./run-index.js";
 import { showWelcome } from "./welcome.js";
 import { musicMuted, selectedPlaylist, toggleMusic } from "./network-music.js";
@@ -517,9 +518,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
           icon.setAttribute("aria-hidden","true");
         }
         if (src) {
-          const tile=link.appendChild(document.createElement("img"));
-          tile.src=src;
-          tile.alt="";
+          link.append(tokenArtwork(src));
           if (!file.journalPageUuid) link.onclick=()=>void new foundry.applications.apps.ImagePopout({src,window:{title:file.title}}).render(true);
         }
         if (file.journalPageUuid) {
@@ -548,11 +547,7 @@ function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElemen
         link.type="button";
         link.disabled=deviceUuid==="";
         link.title=link.disabled ? "No linked token" : "Locate linked token for "+name;
-        if (artwork) {
-          const icon=link.appendChild(document.createElement("img"));
-          icon.src=artwork;
-          icon.alt="";
-        }
+        if (artwork) link.append(tokenArtwork(artwork));
         link.append(name);
         link.onclick=async()=>{
           try {

@@ -9,15 +9,17 @@ import { environment, makeScene, makeToken } from "./helpers.mjs";
 
 test("custom AP types provision templates and remain valid when placed", async () => {
   const {values}=environment();
-  const entries=accessPointTypes(); entries.push({id:"sensor",label:"Motion Sensor",img:iconPath("generic"),enabled:true});
+  const entries=accessPointTypes(); entries.push({id:"sensor",label:"Motion Sensor",img:"sensor.webm",enabled:true});
   values.set("apTypes",{entries:validateTypes(entries)});
   await ensureTemplates();
   const actor=game.actors.find(actor=>actor.flags[MODULE_ID].templateType==="sensor");
   assert.equal(actor.prototypeToken.flags[MODULE_ID].type,"sensor");
+  assert.equal(actor.img,iconPath("generic"));
+  assert.equal(actor.prototypeToken.texture.src,"sensor.webm");
   assert.equal(freshAP("sensor").type,"sensor");
   const ap=makeToken(makeScene());
   await saveAP(ap,{name:"Hall Sensor",type:"sensor",netarch:""});
-  assert.equal(apData(ap).type,"sensor"); assert.equal(ap.texture.src,iconPath("generic"));
+  assert.equal(apData(ap).type,"sensor"); assert.equal(ap.texture.src,"sensor.webm");
 });
 
 test("disabled types retain existing APs but cannot be newly assigned", async () => {

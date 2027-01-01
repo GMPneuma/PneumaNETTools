@@ -490,7 +490,7 @@ test("only reusable fields provide defaults and retired catalog values survive s
   for (const id of ["password", "file", "controlnode", "blackice", "demon"]) assert.deepEqual(keys(get(id), false), []);
   assert.deepEqual(keys(get("password"), true), ["name", "dv"]);
   assert.deepEqual(keys(get("file"), true), ["name", "dv", "journalPageUuid"]);
-  assert.deepEqual(keys(get("controlnode"), true), ["name", "dv", "tokenUuid"]);
+  assert.deepEqual(keys(get("controlnode"), true), ["name", "dv", "tokenUuid", "playerMovement"]);
   assert.deepEqual(keys(get("demon-imp"), true), ["name"]);
   assert.deepEqual(keys(get("ice-asp"), true), ["name"]);
   for (const entry of entries) {
@@ -522,6 +522,8 @@ test("custom subtypes keep older defaults through type changes without seeding n
   assert.deepEqual(entry.fields.map(field => field.key), ["name", "dv", "journalPageUuid"]);
   assert.equal(initial("journalPageUuid"), "");
   setCustomTemplate(entry, "controlnode");
+  const {newFloorObject}=await import("../dist/scripts/architecture-model.js");
+  assert.equal(newFloorObject(entry).properties.playerMovement,"rotate");
   assert.equal(initial("device"), undefined);
   await saveObjectCatalog(entries, ROOT_ART, catalogRevision());
   assert.deepEqual(stored.custom[0].templateDefaults, defaults);

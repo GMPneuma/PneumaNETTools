@@ -2694,6 +2694,35 @@ function linkedDevice(f,ownership={default:0,runner:2}){
   return ownership;
 }
 
+for (const mode of ["fixed","rotate","unrestricted",undefined]) {
+  test("linked Control Node player movement: "+(mode ?? "legacy"),async t=>{
+    const f=await controlFixture(t);
+    linkedDevice(f);
+    if (mode) flag(f.arch,"flags.pneuma-nettools.architecture").floors[0].slots[0].properties.playerMovement=mode;
+    await f.call(f.gm,"registerNetMovementRestriction");
+    f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:11,async roll(){}});
+    await f.command(f.runner,"join",f.body,f.ap);
+    const update=(changes,user=f.runner,token=f.device)=>f.emitLocal(user,"preUpdateToken",token,changes);
+    const drag=(user=f.runner)=>f.emitLocal(user,"preMoveToken",f.device,{origin:{x:0,y:0},pending:{waypoints:[]},destination:{x:321,y:456}});
+    assert.notEqual(drag(),false);
+    await f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"});
+    assert.equal(f.run.session.nodeControls[0].playerMovement,mode ?? "unrestricted");
+    const blocked=mode==="fixed" || mode==="rotate";
+    assert.equal(drag()===false,blocked);
+    for (const change of [{x:321},{y:456},{elevation:20},{x:321,rotation:45}])
+      assert.equal(update(change)===false,blocked);
+    assert.equal(update({rotation:45,x:f.device.x})===false,mode==="fixed");
+    assert.notEqual(update({name:"Camera"}),false);
+    assert.notEqual(update({x:321,rotation:45},f.gm),false);
+    assert.notEqual(drag(f.gm),false);
+    assert.notEqual(update({x:321},f.solo),false);
+    assert.notEqual(update({x:321},f.runner,{...f.device,uuid:f.device.uuid+"copy"}),false);
+    await f.call(f.gm,"endRunnerConnection",f.net,f.run.id);
+    assert.notEqual(update({x:321,rotation:45}),false);
+    assert.notEqual(drag(),false);
+  });
+}
+
 test("an Access Point cannot be claimed or activated through an old Control Node link",async t=>{
   const f=await controlFixture(t);
   const ownership=linkedDevice(f);

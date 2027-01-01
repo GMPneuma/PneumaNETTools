@@ -1,3 +1,4 @@
+import {tokenArtwork} from "./token-artwork.js";
 import { catalogActor, isIceEntry, architectureTemplates, hasCatalogDefault, catalogChoiceInput, CUSTOM_ART, catalogRevision, customEntry, customField, DEFAULT_OBJECTS, objectCatalog, rootArtwork, ROOT_ART, saveObjectCatalog, setCustomTemplate, type CatalogEntry, type CatalogField, type CustomTemplate } from "./architecture-catalog.js";
 import {defaultIceProfile, iceChecks, iceClasses, iceDurations, iceEffects, iceFireLevels, iceProgramTargets, iceStats, nativeIceClass,
   newIceEffect, type IceEffect, type IceEffectKind} from "./ice-attack-profile.js";
@@ -143,16 +144,14 @@ function iceProfileEditor(host: HTMLElement, entry: CatalogEntry, redraw: () => 
   add.options[0]!.disabled = true;
 }
 
-export function artwork(override: string | undefined, fallback: string, set: (value: string | undefined) => void, placement = false, label?: string) {
+export function artwork(override: string | undefined, fallback: string, set: (value: string | undefined) => void, placement = false, label?: string, type: "image" | "imagevideo" = "imagevideo") {
   const wrap = document.createElement("div");
   wrap.className = "net-catalog-art";
-  const image = document.createElement("img");
-  image.alt = "";
   let selected = override ?? fallback;
-  image.src = selected;
+  let image = tokenArtwork(selected);
   const choose = command(wrap, "", () => {
     const picker = new (foundry.applications.apps.FilePicker.implementation ?? foundry.applications.apps.FilePicker)({
-      type: "image", current: selected, callback: path => { if (path) update(path); },
+      type, current: selected, callback: path => { if (path) update(path); },
     });
     void picker.render({force: true}).catch(error => ui.notifications?.error(String(error.message ?? error)));
   });
@@ -175,7 +174,9 @@ export function artwork(override: string | undefined, fallback: string, set: (va
   function update(value: string | undefined) {
     selected = value ?? fallback;
     set(value);
-    image.src = selected;
+    const next = tokenArtwork(selected);
+    image.replaceWith(next);
+    image = next;
     reset.hidden = !value || (!placement && value === fallback);
   }
   return wrap;

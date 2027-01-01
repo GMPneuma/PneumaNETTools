@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.6 - 2026-12-31
+
+- Set player movement for a controlled Meatspace token to Fixed, Rotate Only or Unrestricted. New nodes default to Rotate Only. Existing nodes remain Unrestricted. GMs are exempt.
+- Choose animated WebM artwork for catalog objects, Root markers, Player Rez Artwork and access point types. Override artwork on individual non-ICE floor objects or restore the catalog default.
+
 ## 0.9.5 - 2026-12-31
 
 - Use the linked token to fire a controlled device. Each confirmed shot spends one NET Action. The first shot adds the device to the encounter at initiative −10.
