@@ -1529,6 +1529,9 @@ export async function runCommand(scene: Scene, action: Command["action"], body?:
     command.total = await rollInterfaceAbility(runner.actor, runner, "backdoor", event, password.dv);
     if (command.total === null) return;
     await sendCommand(command);
+    if (typeof window!=="undefined") window.dispatchEvent(new CustomEvent("pneumaNetBackdoor",{
+      detail:{scene:scene.id,source:run.avatarId,kind:"backdoor",success:command.total>password.dv}
+    }));
     ui.notifications?.info(command.total > password.dv ? "Backdoor succeeded. The File is revealed." : "Backdoor failed. The Password holds.");
   } finally { rolling = false; }
 }

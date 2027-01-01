@@ -316,12 +316,15 @@ export async function openExchange(scene:Scene, runId:string, data:Omit<NetExcha
   return {...data,messageId:message.id};
 }
 
-export async function finishExchange(data:NetExchange,result:ExchangeResult) {
+/** Only committed results get a visual cue. No rolls or program details are needed by the renderer. */
+export interface NetVisual {scene:string; source:string; target?:string; kind:string; success:boolean; brain?:boolean}
+export async function finishExchange(data:NetExchange,result:ExchangeResult,visual?:NetVisual) {
   try {
     const message=game.messages?.get(data.messageId);
     if (!message) return;
     const staged=cardDamage(message);
     await message.update({
+      ...(visual && result!=="cancelled" ? {["flags."+MODULE_ID+".visual"]:visual} : {}),
       content:exchangeContent(data,staged && typeof result==="object" ? {...result,applied:true} : result),["flags."+MODULE_ID+".-=exchange"]:null,["flags."+MODULE_ID+".-=pendingDamage"]:null,
     });
     if (cardDamage(message) || foundry.utils.getProperty(message,"flags."+MODULE_ID+".exchange")) throw Error("The NET card did not close.");

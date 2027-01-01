@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.7 - 2027-01-01
+
+- Added support for Visual Tools 2.2.0 effects on resolved NET attacks, Interface actions, brain damage and camera access.
+- Pending and cancelled attacks do not trigger attack animations. Visual Tools remains optional.
+
 ## 0.9.6 - 2026-12-31
 
 - Set player movement for a controlled Meatspace token to Fixed, Rotate Only or Unrestricted. New nodes default to Rotate Only. Existing nodes remain Unrestricted. GMs are exempt.

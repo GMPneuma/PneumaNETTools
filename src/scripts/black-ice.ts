@@ -195,6 +195,7 @@ async function timedEffects(profile:IceAttackProfile) {
 async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"combatId">,profile:IceAttackProfile,
   program?:Item,damage?:PendingDamage,iceTarget?:TokenDocument,jackingOut=false) {
   const details:string[]=[];
+  let brain=false;
   const damageRolls:NetDamageRoll[]=[];
   const combat=run.combatId ? game.combats?.get(run.combatId) : undefined;
   const effects=iceTarget ? profile.effects.filter(effect=>effect.kind==="manual" || effect.kind==="program" && effect.target==="hit") : profile.effects;
@@ -238,6 +239,7 @@ async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"comb
       const applied=Math.max(0,amount-reduction)*(damage.specs[0]!.multiplier ?? 1);
       if (typeof hp==="number" && Number.isFinite(hp)) {
         await saveChecked(actor,{[runnerHpPath]:Math.max(0,hp-applied)} as Record<string,unknown>);
+        brain=!profile.directHP && applied>0 && hp>0;
         details.push(actor.name+" lost "+Math.min(hp,applied)+" HP.");
       } else details.push("HP unavailable. GM must apply "+applied+(profile.directHP ? " damage directly to HP." : " brain damage."));
     }
@@ -267,7 +269,7 @@ async function applyHit(ice:TokenDocument,actor:Actor,run:Pick<NetRun,"id"|"comb
   details.push(...planned.details);
   if (eject) details.push("Unsafe Jack Out.");
   const manualEffect=!damageRolls.length && !profile.effects.length;
-  return {detail:manualEffect ? "Resolve the listed effect on the Black ICE sheet." : details.join(" "),eject,damage:damageRolls};
+  return {detail:manualEffect ? "Resolve the listed effect on the Black ICE sheet." : details.join(" "),eject,damage:damageRolls,brain};
 }
 
 export function iceCheckModifier(scene:Scene,run:NetRun,check:string) {
@@ -428,7 +430,9 @@ export async function applyExitDamage(scene:Scene,runId:string,actor:Actor,damag
   const program=damage.targetProgram ? targetablePrograms(ice,actor).find(item=>item.id===damage.targetProgram) : undefined;
   const result=damage.targetProgram && !program ? {detail:"The original program is no longer active.",damage:damage.rolls} :
     await applyHit(ice,actor,{id:runId,combatId:exchange.turn || null},attackProfile(ice,exchange),program,damage,undefined,true);
-  await finishExchange(exchange,{defense:0,hit:true,detail:result.detail,damage:result.damage});
+  const target=runnersFor(scene).find(member=>member.id===runId)?.avatarId;
+  await finishExchange(exchange,{defense:0,hit:true,detail:result.detail,damage:result.damage},
+    target ? {scene:scene.id!,kind:"attack",source:ice.id!,target,success:true,brain:"brain" in result && result.brain===true} : undefined);
 }
 
 export async function releaseIce(ice:TokenDocument, cancelledAmbush=false) {
@@ -715,7 +719,8 @@ async function resolveIceStealth(scene:Scene,run:NetRun,avatar:TokenDocument,pen
     }
     await saveChecked(avatar,changes);
     await finishExchange(pending,{defense:roll.total,defenseRoll:roll,defenseBreakdown:roll.breakdown,defenseHTML:roll.html,hit:!hidden,damage:result?.damage,
-      detail:hidden ? "Black ICE stays out of initiative." : result?.detail ?? "Black ICE is alert."});
+      detail:hidden ? "Black ICE stays out of initiative." : result?.detail ?? "Black ICE is alert."},
+      result ? {scene:scene.id!,kind:"attack",source:ice.id!,target:run.avatarId,success:true,brain:result.brain} : undefined);
     if (!result?.eject) await requestNetInitiative(scene,combat);
     return result?.eject ? ice : true as const;
   });
@@ -783,7 +788,8 @@ export async function resolveIceCheck(scene:Scene,run:NetRun,messageId:string|un
       ...(speed ? {[engagementPath+".lastRound"]:combat?.round || 1} : {}),
       ...(opening ? {[engagementPath+".-=openingAmbush"]:null} : {})});
     await finishExchange(pending,{defense:defense.total,defenseRoll:defense,defenseBreakdown:defense.breakdown,defenseHTML:defense.html,
-      outcomeBreakdown:outcome?.detail,hit:hit && eligible,detail,damage:outcome?.damage});
+      outcomeBreakdown:outcome?.detail,hit:hit && eligible,detail,damage:outcome?.damage},
+      {scene:scene.id!,kind:"attack",source:ice.id!,target:target?.token.id ?? run.avatarId,success:hit && eligible,brain:outcome?.brain});
     return outcome?.eject ? ice : true as const;
   });
   // A reaction on the runner's turn never consumes that turn. Ejections

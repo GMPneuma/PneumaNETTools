@@ -998,12 +998,16 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
         ui.notifications?.warn("Eye-Dee succeeded, but NETTools could not grant Observer access to the linked Journal Page.");
       });
     }
+    const kind=control ? (isDevice ? undefined : node ? "take-control" : "control") :
+      mode==="programAttack" ? "attack" : ["zap","slide","backdoor","pathfinder","eye-dee","cloak"].includes(activity.id) ? activity.id : undefined;
+    const visual=kind ? {kind,scene:scene.id!,source:run.avatarId,target:activity.target,success:hit,
+      brain:Number(update[runnerHpPath])<Number(original[runnerHpPath])} : undefined;
     if (resolution || automaticDefense) {
       if (sliding && hit && origin) await slidePastIce(sliding,origin.id);
       const exchange=resolution?.exchange ?? await newExchange().catch(error=>{console.error(error);return null;});
       if (!exchange) return;
       await finishExchange(exchange,{defense:opposed ?? 0,defenseRoll,defenseBreakdown:defenseRoll?.breakdown,defenseHTML:defenseRoll?.html,
-        outcomeBreakdown:outcomeRolls.join(" · "),hit,detail:cardDetail,damage:damageRolls});
+        outcomeBreakdown:outcomeRolls.join(" · "),hit,detail:cardDetail,damage:damageRolls},visual);
       return ejectRun;
     }
     if (discovery) await discoverJournal(discovery,run.userId).catch(error=>{
@@ -1014,7 +1018,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
     const dvCheck=mode==="interfaceDV" && opposed!==undefined ? {dv:opposed,success:hit} : undefined;
     const content=netActionContent(definition.name,cardDetail,attack,[],damageRolls,breakdown,dvCheck);
     const posted=await ChatMessage.create({...(pathfinder ? {_id:pathfinder.key} : {}),content,speaker:ChatMessage.getSpeaker({actor}),
-      flags:{"pneuma-nettools":{space:"netspace",...(pathfinder ? {pathfinder} : {}),header:{title:definition.name,action:definition.name,attackerName:actor.name,
+      flags:{"pneuma-nettools":{space:"netspace",...(visual ? {visual} : {}),...(pathfinder ? {pathfinder} : {}),header:{title:definition.name,action:definition.name,attackerName:actor.name,
         ...(dvCheck ? {defenseLabel:"DV "+dvCheck.dv} : {}),
         ...(activity.target ? {defenderName:target.name,defender:scene.tokens.get(activity.target)?.uuid} : {})}}}
     },pathfinder ? {keepId:true} : {}).catch(error=>{console.error(error);return null;});

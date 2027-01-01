@@ -44,7 +44,8 @@ async function save(scene:Scene,run:NetRun,task:VirusTask,detail:string,roll?:Ne
   const title="Virus — "+task.name;
   await ChatMessage.create({content:netActionContent(title,result,roll,[],[],roll?.breakdown,check),
     speaker:ChatMessage.getSpeaker({token:scene.tokens.get(run.avatarId)}),
-    flags:{[MODULE_ID]:{space:"netspace",header:{title,action:"Virus",defenderName:"Root",
+    flags:{[MODULE_ID]:{space:"netspace",visual:{scene:scene.id!,source:run.avatarId,target:task.root,
+      kind:done ? "virus" : "virus-progress",success:check?.success ?? true},header:{title,action:"Virus",defenderName:"Root",
       ...(check ? {defenseLabel:"DV "+check.dv} : {})}}}}).catch(console.error);
 }
 

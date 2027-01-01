@@ -744,6 +744,7 @@ test("generated maps allow contextual checks, block locked routes and share the 
   await act(f.runner,"backdoor","gate");
   assert.equal(f.remaining,1);
   assert.deepEqual(f.run.session.unlocked,["gate"]);
+  assert.equal(cards.at(-1).flags["pneuma-nettools"].visual.kind,"backdoor");
   await act(f.runner,"move","next");
   assert.equal(avatar.x,300);
   assert.equal(f.remaining,1);
@@ -768,6 +769,7 @@ test("generated maps allow contextual checks, block locked routes and share the 
   assert.deepEqual(ledger.ownership,{default:-1,solo:1},"failed Eye-Dee grants no access");
   assert.match(cards.at(-1).content,/Failure/);
   assert.equal(cards.at(-1).flags["pneuma-nettools"].header.defenseLabel,"DV 15");
+  assert.equal(cards.at(-1).flags["pneuma-nettools"].visual.success,false);
   assert.equal(f.run.session.files,undefined);
   f.combat.nextTurn();f.combat.nextTurn();
   f.arch.system.floors[1].dv="6";
@@ -843,6 +845,7 @@ test("generated maps allow contextual checks, block locked routes and share the 
   const card=game.messages.get(pending.messageId);
   assert.equal(card.flags["pneuma-nettools"].space,"netspace");
   assert.equal(card.flags["pneuma-nettools"].header.title,"Zap");
+  assert.equal(card.flags["pneuma-nettools"].visual,undefined,"no effect while waiting for damage");
   assert.equal(card.flags["pneuma-nettools"].header.action,"Zap");
   assert.equal(card.flags["pneuma-nettools"].header.defenseLabel,"DEF");
   assert.equal(card.flags["pneuma-nettools"].pendingDamage.defense.total,8,"Black ICE rolls its own DEF without attacker Luck or modifiers");
@@ -883,6 +886,7 @@ test("generated maps allow contextual checks, block locked routes and share the 
   assert.equal(f.run.session.exchange,null);
   assert.equal(card.flags["pneuma-nettools"].space,"netspace");
   assert.equal(card.flags["pneuma-nettools"].header.defenderName,foe.name);
+  assert.deepEqual(card.flags["pneuma-nettools"].visual,{scene:f.net.id,source:f.run.avatarId,target:"ice",kind:"zap",success:true,brain:false});
   assert.equal(foe.actor.system.stats.rez.value,3);
   assert.match(game.messages.get(pending.messageId).content,/Attack.*19.*Defense.*8.*Hit/);
   assert.match(game.messages.get(pending.messageId).content,/REZ Damage.*1d6.*3/);

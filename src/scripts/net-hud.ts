@@ -285,6 +285,7 @@ export async function locateDevice(scene:Scene,runId:string,id:string) {
     if (token.control({releaseOthers:true})===false) throw Error("Could not select the linked token. Finish measuring or dragging and try again.");
   }
   await canvas.animatePan({...token.center,scale:Math.max(1,canvas.stage?.scale.x ?? 1),duration:250});
+  if (current.sight?.enabled) window.dispatchEvent(new CustomEvent("pneumaNetCameraView",{detail:current.uuid}));
 }
 
 function registerNetActionHud(toggle:HTMLButtonElement,switcher:HTMLButtonElement,closeSceneMenu:()=>void) {
