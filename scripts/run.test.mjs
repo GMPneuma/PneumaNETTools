@@ -2114,6 +2114,17 @@ async function controlFixture(t){
   const f=await fixture(t);
   f.device={...f.ap,id:"device",uuid:f.meat.uuid+".Token.device",name:"Camera",flags:{}};
   f.meat.tokens.set(f.device.id,f.device);
+  f.combat.createEmbeddedDocuments=async(type,[data])=>{
+    assert.equal(type,"Combatant");
+    assert.deepEqual([data.sceneId,data.tokenId,data.initiative],[f.meat.id,f.device.id,-10]);
+    const entry={...data,id:"deviceRow",token:f.device};
+    f.combat.combatants.set(entry.id,entry);
+    return [entry];
+  };
+  f.combat.deleteEmbeddedDocuments=async(type,ids)=>{
+    assert.equal(type,"Combatant");
+    for (const id of ids) f.combat.combatants.delete(id);
+  };
   const ns="flags.pneuma-nettools.";
   f.net.tiles.clear();
   delete f.net.flags["pneuma-nettools"].obstacle;
@@ -2529,6 +2540,8 @@ for (const resident of [true,false]) test("Passwalls allow Demons and the "+(res
   assert.equal(collides(avatar,{parent:f.net,id:"normal",flags:{}}),true);
   const imp={id:"imp",parent:f.net,actor:{type:"demon"}};
   assert.equal(collides(imp),false);
+  assert.equal(inclusion.call({config:{type:"move",source:{object:{document:imp}}}},
+    ()=>true,{type:"wall",id:wall.id}),false,"wall edges can be resolved without a canvas placeable");
   assert.equal(collides(imp,wall,"sight"),true);
   assert.equal(collides(imp,{parent:f.net,id:"normal",flags:{}}),true);
   assert.equal(collides({...imp,actor:{type:"blackice"}}),true);
@@ -2747,6 +2760,33 @@ test("a player claim reveals only its linked Hazard Actor, even if the player al
   assert.equal(f.device.hidden,false,"ending control keeps the discovered hazard visible");
 });
 
+test("an owned camera can be selected from its node while outside the runner's vision",async t=>{
+  const f=await controlFixture(t);
+  foundry.applications.api.ApplicationV2=class {};
+  const {locateDevice}=await import("../dist/scripts/net-hud.js");
+  const ownership=linkedDevice(f);
+  f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:11,async roll(){}});
+  await f.command(f.runner,"join",f.body,f.ap);
+  await f.call(f.runner,"runActivity",f.net,{id:"control",target:"node"});
+  f.device.parent=f.meat;
+  let selected=false, panned=false;
+  f.device.object={isVisible:false,get isOwner(){return ownership.runner===3;},center:{x:800,y:350},
+    control(options){assert.deepEqual(options,{releaseOthers:true});selected=true;return true;}};
+  const previousCanvas=globalThis.canvas;
+  t.after(()=>{globalThis.canvas=previousCanvas;});
+  globalThis.canvas={ready:true,scene:f.net,async animatePan(point){
+    assert.equal(selected,true);
+    assert.deepEqual([point.x,point.y],[800,350]);
+    panned=true;
+  }};
+  f.meat.view=async()=>{canvas.scene=f.meat;};
+  const before=f.remaining;
+  await as(f.runner,()=>locateDevice(f.net,f.run.id,"node"));
+  assert.equal(panned,true);
+  assert.equal(f.remaining,before);
+  await assert.rejects(as(f.solo,()=>locateDevice(f.net,f.run.id,"node")),/no longer control/);
+});
+
 test("device attacks use the exact linked token and spend the claiming runner's activation",async t=>{
   const f=await controlFixture(t);
   const ns="flags.pneuma-nettools.";
@@ -2777,8 +2817,17 @@ test("device attacks use the exact linked token and spend the claiming runner's 
   assert.equal(attack.operatorTokenUuid,f.body.uuid);
   assert.equal(attack.combat,f.combat);
   const before=f.remaining;
+  assert.equal(f.combat.combatants.has("deviceRow"),false);
+  const update=f.net.update;
+  f.net.update=()=>{throw Error("Failed to save activation");};
+  await assert.rejects(as(f.runner,()=>attack.commit()),/Failed to save activation/);
+  assert.equal(f.combat.combatants.has("deviceRow"),false);
+  assert.equal(f.remaining,before);
+  f.net.update=update;
   await as(f.runner,()=>attack.commit());
   assert.equal(f.remaining,before-1);
+  assert.equal(f.combat.combatants.get("deviceRow").initiative,-10);
+  assert.equal(f.combat.combatant,f.row);
   await assert.rejects(as(f.runner,()=>attack.commit()),/already activated/);
   assert.equal(f.remaining,before-1);
   f.combat.nextTurn();
@@ -2793,6 +2842,7 @@ test("device attacks use the exact linked token and spend the claiming runner's 
   await assert.rejects(as(f.runner,()=>attack.commit()),/run changed/i);
   await f.call(f.gm,"endRunnerConnection",f.net,nextRun.id);
   assert.equal(await f.call(f.solo,"getDeviceAttack",f.device),undefined);
+  assert.equal(f.combat.combatants.get("deviceRow").token,f.device);
 });
 
 test("NET-controlled hazard attacks reserve the hazard allowance before spending a NET Action",async t=>{
@@ -2977,6 +3027,34 @@ async function demonFixture(t){
   return {f,actor,imp,row,act,turn};
 }
 
+test("Demon floor moves cross a locked Password in both directions without spending an action",async t=>{
+  const {f,imp,act,turn}=await demonFixture(t);
+  const ns="flags.pneuma-nettools.";
+  const map=flag(f.net,ns+"runMap");
+  map.rooms.push(
+    {id:"b",parentId:"a",depth:2,branch:"a",x:600,y:100,bounds:[500,0,900,500]},
+    {id:"c",parentId:"a",depth:2,branch:"b",x:1000,y:100,bounds:[900,0,1300,500]},
+  );
+  f.net.tokens.set("gate",{id:"gate",x:100,y:100,width:1,height:1,
+    flags:{"pneuma-nettools":{generatedObject:{kind:"password",floorId:"a",slot:1}}}});
+  const wall={id:"pass",parent:f.net,move:20,flags:{"pneuma-nettools":{generated:{kind:"passage",source:"a",destination:"b"}}}};
+  f.net.walls=new Collection([wall]);
+  imp.update=documentUpdate;
+  imp.x=600;
+  await f.command(f.runner,"join",f.body,f.ap);
+  await assert.rejects(f.call(f.runner,"runActivity",f.net,{id:"move",target:"b"}),/Backdoor/);
+  turn();
+  const remaining=f.call(f.gm,"demonStatus",imp).remaining;
+  await assert.rejects(act("move","c"),/connected floor/);
+  await act("move","a");
+  assert.equal(imp.x,100);
+  await act("move","b");
+  assert.equal(imp.x,600);
+  assert.equal(f.call(f.gm,"demonStatus",imp).remaining,remaining);
+  assert.equal(wall.move,20);
+  assert.deepEqual(f.run.session?.unlocked ?? [],[]);
+});
+
 test("A Demon auto-enlists above an active encounter and contests Control using its own Interface",async t=>{
   const {f,actor,imp,row,act,turn}=await demonFixture(t);
   actor.results=[8,9];
@@ -3078,9 +3156,10 @@ test("Demon Zap uses runner defense and damage cards without consuming the runne
   await assert.rejects(defend(f.runner),/no longer pending/);
 });
 
-test("Control requires beating the holder, limits activation per node, and releases on jack out",async t=>{
+test("Control requires beating the holder, limits firing per node, and releases on jack out",async t=>{
   const f=await controlFixture(t);
   const permissions=linkedDevice(f);
+  f.device.actor.testUserPermission=user=>f.device.baseActor.testUserPermission(user);
   f.actor.items.get("role").system.rank=7;
   let total=11,rolls=0;
   f.actor.getEquippedCyberdeck().createRoll=()=>({resultTotal:total,async roll(){rolls++;}});
@@ -3090,13 +3169,20 @@ test("Control requires beating the holder, limits activation per node, and relea
   f.meat.tokens.set(body.id,body);
   f.ap.flags["pneuma-nettools"].discovery.public=true;
   const act=(user,target="node")=>f.call(user,"runActivity",f.net,{id:"control",target});
+  const fire=async user=>{
+    const attack=await f.call(user,"getDeviceAttack",f.device);
+    return as(user,()=>attack.commit());
+  };
   await f.command(f.runner,"join",f.body,f.ap);
   await act(f.runner);
   const holder=()=>f.call(f.runner,"runFor",f.net).session.nodeControls[0];
   assert.equal(holder().owner,f.call(f.runner,"runFor",f.net).id);
-  await act(f.runner);
+  const remaining=f.remaining;
+  await assert.rejects(act(f.runner),/Use the linked token/);
+  assert.equal(f.remaining,remaining);
+  await fire(f.runner);
   assert.equal(rolls,1);
-  await assert.rejects(act(f.runner),/already activated/);
+  await assert.rejects(fire(f.runner),/already activated/);
   f.combat.nextTurn();
   await f.command(f.solo,"join",body,f.ap);
   await act(f.solo);
@@ -3107,12 +3193,12 @@ test("Control requires beating the holder, limits activation per node, and relea
   assert.equal(holder().owner,f.call(f.solo,"runFor",f.net).id);
   assert.equal(holder().total,12);
   assert.deepEqual(permissions,{default:0,runner:2,solo:3});
-  await act(f.solo);
-  await assert.rejects(act(f.solo),/already activated/);
+  await fire(f.solo);
+  await assert.rejects(fire(f.solo),/already activated/);
   f.combat.nextTurn();f.combat.nextTurn();
-  await act(f.solo);
+  await fire(f.solo);
   await act(f.solo,"second");
-  await act(f.solo,"second");
+  await fire(f.solo);
   f.combat.nextTurn();f.combat.nextTurn();
   await f.command(f.solo,"out");
   assert.equal(holder().owner,undefined);

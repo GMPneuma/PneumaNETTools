@@ -242,10 +242,11 @@ function meatspaceRunner(scene:Scene,selected?:TokenDocument) {
     (user.isGM ? local.find(({scene,run})=>runFor(scene)?.id===run.id) ?? local[0] : undefined);
 }
 
-async function locateDevice(scene:Scene,runId:string,id:string) {
+export async function locateDevice(scene:Scene,runId:string,id:string) {
   const linked=async()=>{
     const run=runFor(scene,runId);
-    const claim=run?.session?.nodeControls?.find(node=>node.id===id && node.owner===run.id);
+    if (!run || (!game.user?.isGM && run.userId!==game.user?.id)) throw Error("You no longer control this node.");
+    const claim=run.session?.nodeControls?.find(node=>node.id===id && node.owner===run.id);
     if (!claim) throw Error("You no longer control this node.");
     const uuid=await controlDeviceUuid(scene,claim);
     const device=uuid && physicalScene(scene)?.tokens.find(token=>token.uuid===uuid);
@@ -276,11 +277,12 @@ async function locateDevice(scene:Scene,runId:string,id:string) {
   if (!canvas?.ready || canvas.scene?.id!==target.id) throw Error("The active scene changed. Try again.");
   const token=current.object;
   if (!token) throw Error("The linked token is unavailable.");
-  // Another selected token can suppress the owned camera's sight until control switches.
-  if (token.isOwner) {
-    if (!token.layer?.active) token.layer?.activate();
+  // Select the camera directly so Foundry uses its vision source.
+  if (!token.isOwner) throw Error("Ask the GM to check ownership of the linked token.");
+  if (!token.layer?.active) token.layer?.activate();
+  if (!token.controlled) {
     if (token.control({releaseOthers:true})===false) throw Error("Could not select the linked token. Finish measuring or dragging and try again.");
-  } else if (!token.isVisible) throw Error("You cannot see the linked token. Ask the GM to check its ownership.");
+  }
   await canvas.animatePan({...token.center,scale:Math.max(1,canvas.stage?.scale.x ?? 1),duration:250});
 }
 

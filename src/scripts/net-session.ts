@@ -232,6 +232,7 @@ export function floorPasswords(scene:Scene,floorId:string,unlocked:string[]) {
 }
 
 export function netMoveBlock(scene:Scene,run:NetRun,actor:Actor,origin:Room,destination:Room) {
+  if (run.demon) return;
   if (origin.parentId===destination.id && trappedByPortal(scene,run,destination.id))
     return "The Portal closed. This NET obstruction blocks your return.";
   if (destination.parentId!==origin.id) return;
@@ -590,6 +591,7 @@ export async function planActivity(scene:Scene,run:NetRun,actor:Actor,activity:A
   const isDevice=node?.owner===run.id;
   const linkedDevice=control ? physicalScene(scene)?.tokens.find(token=>token.uuid===target.tokenUuid) : undefined;
   if (isAP(linkedDevice)) throw Error("This Control Node is linked to an Access Point. Ask the GM to change the link.");
+  if (isDevice && target.tokenUuid && !run.demon) throw Error("Use the linked token to operate this device.");
   const sceneTools=linkedDevice && game.modules?.get("pneuma-scenetools") as {active?:boolean;api?:{
     hazardCounter?:{hasControl?(token:TokenDocument):boolean};
   }}|undefined;

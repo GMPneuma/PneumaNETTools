@@ -51,7 +51,7 @@ const netActions: [string,string,string?][] = [
   ["Deactivate Program","Derez a running program on your deck voluntarily."],
   ["Backdoor","Attempt to bypass a password that blocks progress through the architecture."],
   ["Cloak","Conceal evidence of your visit and changes you made before disconnecting."],
-  ["Control","Runners and Demons must beat the node's DV or its holder's Control total. Activate Device costs a separate action and can be used once per node per turn.","Take over a Control Node. Operating a device attached to it costs a further NET action."],
+  ["Control","Runners and Demons must beat the node's DV or its holder's Control total. Runners open the linked token from the HUD and spend one NET Action when they fire. Demons use Activate Device. Each node can fire or activate once per turn.","Take over a Control Node. Operating a device attached to it costs a further NET action."],
   ["Eye-Dee","Beat the File DV to pin its link below NET Actions until Jack Out. Observer access to a linked journal page persists.","Examine a file to determine what it contains and what it may be worth."],
   ["Pathfinder","The GM chooses RAW Reveal or Reveal X levels. Beating the optional Pathfinder DV also grants Observer access to the Discovery Page.","Scout the layout ahead. The check determines how much of the architecture you uncover."],
   ["Slide","Try to slip away from one pursuing non-Demon Black ICE and move to another floor."],

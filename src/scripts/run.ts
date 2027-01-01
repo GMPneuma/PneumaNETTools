@@ -930,8 +930,8 @@ async function handleDemon(scene:Scene,command:Command,user:User){
   }
   if(reason)throw Error(reason);
   const activity=command.activity;
-  if(!activity?.target || !["zap","control"].includes(activity.id) || activity.program ||
-     (activity.id==="control" && activity.targetProgram))throw Error("Choose Zap or Control with a valid target.");
+  if(!activity?.target || !["zap","control","move"].includes(activity.id) || activity.program ||
+     (activity.id!=="zap" && activity.targetProgram))throw Error("Choose Zap, Control, or a connected floor.");
   const verify=()=>{
     if(turn!==command.turnKey || demonContext(token,user).turn!==turn)throw Error("The turn changed.");
   };
@@ -1173,23 +1173,46 @@ async function processCommand(command: Command, user: User) {
     if (run.session?.exchange) throw Error("Resolve the pending NET attack before taking another action.");
     if (!command.activity || typeof command.activity.id !== "string") throw Error("Choose a NET action.");
     if (command.activity.id==="device-attack") {
+      if (!combat && meatspaceCombat(scene)) throw Error("Jack out and reconnect to fire this device during the active encounter.");
       const {target,deviceUuid}=command.activity;
       const device=physicalScene(scene)?.tokens.find(token=>token.uuid===deviceUuid);
+      const deviceSceneId=device?.parent?.id;
       if (isAP(device)) throw Error("Access Points cannot be operated through Control Nodes.");
       const state=run.session;
       const claim=state?.nodeControls.find(node=>node.id===target && node.owner===run.id);
-      if (!device?.actor?.testUserPermission(user,"OWNER") || !state || !claim ||
+      if (!device?.id || !deviceSceneId || !device.actor?.testUserPermission(user,"OWNER") || !state || !claim ||
           !(await linkedDeviceNodes(scene,[claim],device.uuid)).length)
         throw Error("This runner no longer controls the selected device.");
       verifyTurn(scene,run,command);
-      const lastTurn=nodeTurn(command.turnKey);
-      if (claim.lastTurn===lastTurn) throw Error("This Control Node already activated this turn.");
-      const nodeControls=state.nodeControls.map(node=>node.id===claim.id ? {...node,lastTurn} : node);
+      if (claim.lastTurn===nodeTurn(command.turnKey)) throw Error("This Control Node already activated this turn.");
       const activate=()=>spend(combat,row,body.actor,async()=>{
         verifyTurn(scene,run,command);
-        await scene.update(sessionUpdate(scene,run,{...state,nodeControls}));
-        const saved=runFor(scene,run.id)?.session?.nodeControls.find(node=>node.id===claim.id && node.owner===run.id);
-        if (saved?.lastTurn!==lastTurn) throw Error("The Control Node activation could not be saved.");
+        const round=combat?.round;
+        const current=combat?.combatant?.id;
+        let added:Combatant|undefined;
+        try {
+          if (combat && !combat.combatants.some(entry=>entry.token?.uuid===device.uuid ||
+              entry.sceneId===deviceSceneId && entry.tokenId===device.id)) {
+            [added]=await combat.createEmbeddedDocuments("Combatant",[
+              {actorId:device.actorId,sceneId:deviceSceneId,tokenId:device.id,initiative:-10},
+            ]);
+            if (!added?.id) throw Error("Could not add the fired device to initiative.");
+            if (combat.round===round) await preserveInitiativeTurn(combat,current);
+            if (activeCombat(scene,run.combatId)!==combat || combat.round!==round || combat.combatant?.id!==current)
+              throw Error("The turn changed. Try the action on the current turn.");
+          }
+          const lastTurn=nodeTurn(turnKey(combat));
+          const nodeControls=state.nodeControls.map(node=>node.id===claim.id ? {...node,lastTurn} : node);
+          await scene.update(sessionUpdate(scene,run,{...state,nodeControls}));
+          const saved=runFor(scene,run.id)?.session?.nodeControls.find(node=>node.id===claim.id && node.owner===run.id);
+          if (saved?.lastTurn!==lastTurn) throw Error("The Control Node activation could not be saved.");
+        } catch (error) {
+          if (added?.id && combat) {
+            await combat.deleteEmbeddedDocuments("Combatant",[added.id]);
+            if (combat.round===round) await preserveInitiativeTurn(combat,current);
+          }
+          throw error;
+        }
       });
       if (!foundry.utils.getProperty(device,"flags.pneuma-scenetools.hazardBody")) return activate();
       const combatTools=game.modules?.get("pneuma-combattools") as {active?:boolean;api?:{
@@ -1427,6 +1450,7 @@ export async function getDeviceAttack(token:TokenDocument) {
   const actor=bodyFor(scene,run.bodyUuid)?.actor;
   if (!actor?.testUserPermission(user,"OWNER")) throw Error("The controlling runner is unavailable.");
   const combat=activeCombat(scene,run.combatId);
+  if (!combat && meatspaceCombat(scene)) throw Error("Jack out and reconnect to fire this device during the active encounter.");
   const turn=turnKey(combat);
   return {actor,combat,operatorTokenUuid:run.bodyUuid,async commit(){
     await sendCommand({sceneId:scene.id!,action:"act",activity:{id:"device-attack",target:nodeId,deviceUuid:token.uuid},
@@ -1668,12 +1692,12 @@ function restrictedFloorPath(scene:Scene,run:NetRun,rooms:ReturnType<typeof toke
 function netPassageEdge(
   this:{config?:{type?:string;source?:{object?:{document?:TokenDocument}}}},
   wrapped:(edge:unknown,...args:unknown[])=>boolean,
-  edge:{object?:{document?:WallDocument}},...args:unknown[]
+  edge:{id?:string;type?:string;object?:{document?:WallDocument}},...args:unknown[]
 ) {
   if (this.config?.type==="move") {
     const token=this.config.source?.object?.document;
     const scene=token?.parent;
-    const wall=edge.object?.document;
+    const wall=edge.object?.document ?? (edge.type==="wall" && edge.id ? scene?.walls.get(edge.id) : undefined);
     const passage=wall && netPassage(wall);
     if (scene && token.id && wall && wall.parent===scene &&
       (passage || (wall.id && foundry.utils.getProperty(scene,path+".obstacle.doorId")===wall.id)) &&

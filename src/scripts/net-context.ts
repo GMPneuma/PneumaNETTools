@@ -4,7 +4,7 @@ import { deployedBy } from "./deck-ice.js";
 import { canSeeAccessPoint } from "./access.js";
 import { accessPointInterface, confirmEndRunner, runnerInterface, type InterfaceAction } from "./interface.js";
 import { catalogEntryForToken, objectCatalog } from "./architecture-catalog.js";
-import { activityActionCost, adjacentRooms, avatarRoom, installedPrograms, isBolt, mapFor, programProfile, rootObject, tokenObject, tokenRoom } from "./net-session.js";
+import { activityActionCost, adjacentRooms, avatarRoom, controlDeviceUuidSync, installedPrograms, isBolt, mapFor, programProfile, rootObject, tokenObject, tokenRoom } from "./net-session.js";
 import {directIceTarget} from "./black-ice.js";
 import { canDirectIce, demonAction, demonStatus, grantNetActions, jackOutReason, linksFor, programActivationBlock, remainingActions, runActivity, runCommand, runFor, turnKey } from "./run.js";
 import { nodeTurn, runnersFor, isResidentToken, runnerBody } from "./run-party.js";
@@ -361,6 +361,10 @@ function accessPointAt(scene:Scene,user:User,x:number,y:number) {
   }
 }
 
+function moveFloorLabel(floor:NonNullable<ReturnType<typeof tokenRoom>>) {
+  return floor.depth==null ? "Move to floor" : "Move to Floor "+floor.depth+(floor.branch?.toUpperCase() ?? "");
+}
+
 function demonActions(clicked:TokenDocument,demon:TokenDocument):MenuAction[]{
   const scene=clicked.parent!;
   const self=clicked===demon;
@@ -369,6 +373,10 @@ function demonActions(clicked:TokenDocument,demon:TokenDocument):MenuAction[]{
   const actions:MenuAction[]=[];
   if(self && enlist)actions.push({gm:true,label:"Add to Initiative",icon:"fa-list-ol",action:()=>demonAction(demon)});
   const origin=tokenRoom(scene,demon);
+  if (self && origin) for (const floor of adjacentRooms(scene,origin)) {
+    actions.push({gm:true,label:moveFloorLabel(floor),icon:"fa-diagram-project",category:"movement",
+      reason,action:()=>demonAction(demon,{id:"move",target:floor.id})});
+  }
   const runners=runnersFor(scene);
   const catalog=objectCatalog();
   const definitions=netDefinitions("netActions");
@@ -508,10 +516,9 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
       } else if (objectKind===kind && id==="control") {
         const node=run.session?.nodeControls?.find(row=>row.id===target);
         const own=node?.owner===run.id;
-        const combat=run.combatId && game.combats?.get(run.combatId);
-        const turn=combat ? [combat.id,combat.round,combat.turn,combat.combatant?.id].join("/") : "";
+        if (own && controlDeviceUuidSync(scene,node)) continue;
         add(id,icon,target,undefined,own ? "Activate Device" : node?.owner ? "Take Control" : "Control",
-          own && node.lastTurn===nodeTurn(turn) ? "This Control Node already activated this turn." : undefined);
+          own ? "This Control Node has no available linked token." : undefined);
       } else if (objectKind===kind && !(id==="backdoor" && passwordInfo(scene))) add(id,icon,target);
     }
     if (avatar || defender) add("zap","fa-bolt",target);
@@ -529,7 +536,7 @@ function actionsFor(token:TokenDocument, user:User, directHit=false): MenuAction
     add("pathfinder","fa-map");
     add("cloak","fa-user-secret",undefined,undefined,undefined,run.session?.used?.swiftyClean && gear(runner,"swifty") ? "Already used Swifty Clean this run." : undefined);
     if (room) for (const floor of adjacentRooms(scene,room)) {
-      actions.push({label:floor.depth==null ? "Move to floor" : "Move to Floor "+floor.depth+(floor.branch?.toUpperCase() ?? ""),
+      actions.push({label:moveFloorLabel(floor),
         icon:"fa-diagram-project",category:"movement",action:()=>runActivity(scene,{id:"move",target:floor.id},run.id)});
     }
   }

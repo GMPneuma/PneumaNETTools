@@ -142,9 +142,9 @@ Outside combat, world time supplies three-second rounds. Progress pauses away fr
 
 ## Programs and NET Actions
 
-**Control** claims a node for a runner or Demon by beating its DV. **Take Control** must beat the holder's last successful Control roll. **Activate Device** costs a separate NET Action and requires a token linked on the physical scene. Each node can activate once per turn, or once per three seconds of world time outside combat. The GM resolves the device's physical action. Jacking out releases the runner's nodes.
+**Control** claims a node for a runner or Demon by beating its DV. **Take Control** must beat the holder's last successful Control roll. Jacking out releases the runner's nodes.
 
-With the companion Combat Tools build, select a claimed device in Meatspace and attack from the Combat Tools HUD. The confirmed attack is the node's activation and spends one NET Action. It uses the runner's attack skill and the device's weapon, ammunition, position, and line of sight. Choose one attack per activation.
+Use the claimed node's HUD link to select its token in Meatspace. Opening the view is free and works from outside the runner's line of sight. With Combat Tools, fire a linked weapon from its token's attack menu. The confirmed attack spends one NET Action and uses the runner's attack skill and the device's weapon, ammunition, position, and line of sight. Each node can fire once per turn, or once per three seconds of world time outside combat. The first shot in an encounter adds the device to initiative at −10 if it does not already have an entry, making it a valid target for return fire.
 
 **Poison Flatline** destroys a random installed non-Black ICE program, including inactive programs. **Hellbolt** uses the same insulation check and mild fire status as Hellhound. **Armor** uses its damage reduction from the Programs tab, defaulting to 4.
 
@@ -182,6 +182,7 @@ As GM, right-click a Demon actor token to see targets on its floor, or select on
 - **Zap** uses the actor's Interface and the same defense and damage cards as a runner. Choose a runner, an active program, Black ICE, or another Demon.
 - **Control** beats the node's DV. **Take Control** must beat the current holder's total. A tie leaves ownership unchanged. The GM can establish control before the first runner jacks in. A derezzed Demon releases its nodes.
 - **Activate Device** spends a separate NET Action without another Control roll. The GM handles the physical action. Each node can activate once per turn.
+- **Move to Floor** moves the Demon to an adjacent floor for free. A Demon can cross a locked Password in either direction while it stays locked for runners.
 
 These controls require a Demon actor. Older Demon floor objects are markers. Remove the marker and add the corresponding actor through the roster to use its actions.
 

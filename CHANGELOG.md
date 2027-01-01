@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.5 - 2026-12-31
+
+- Use the linked token to fire a controlled device. Each confirmed shot spends one NET Action. The first shot adds the device to the encounter at initiative −10.
+- Open an owned camera from the NET HUD without needing line of sight from the runner.
+- Move Demons between adjacent floors through locked Passwords while keeping those Passwords locked for runners.
+
 ## 0.9.4 - 2026-12-31
 
 - Demons can cross Passwalls without unlocking them for intruders. Ordinary walls and sight restrictions still apply.
