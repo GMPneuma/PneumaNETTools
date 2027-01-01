@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8 - 2027-01-01
+
+- Minor font adjustment only. NetArch editor headings now use the surrounding interface font.
+
 ## 0.9.7 - 2027-01-01
 
 - Added support for Visual Tools 2.2.0 effects on resolved NET attacks, Interface actions, brain damage and camera access.
